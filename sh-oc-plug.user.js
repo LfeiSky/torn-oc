@@ -19,7 +19,7 @@
   const isDebugMode = false;          // 调试模式（开启后显示更多日志）
   const isShowOverlay = true;         // 是否启用简化覆盖层
   const isUseLevelColor = false;      // 是否使用等级原本颜色（false 则使用自定义固定色）
-  const isLocal = true;
+  const isLocal = false;
   // 自定义颜色（isUseLevelColor = false 时生效）
   const COLOR_CRIME_NAME_BG = "#777777";
   const COLOR_CRIME_NAME_TEXT = "#ffffff";
