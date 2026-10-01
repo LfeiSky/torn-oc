@@ -169,16 +169,6 @@
     },
     "CPRRange": {
         "Ship Happens": {
-            "Hustler": {
-                "greenRange": [
-                    65,
-                    100
-                ],
-                "yellowRange": [
-                    0,
-                    0
-                ]
-            },
             "Assassin": {
                 "greenRange": [
                     65,
@@ -198,7 +188,7 @@
                     0,
                     0
                 ]
-            },
+            },"Hustler":{"greenRange":[65,65],"yellowRange":[0,0]},
             "Interrogator": {
                 "greenRange": [
                     65,
