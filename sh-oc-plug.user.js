@@ -58,7 +58,7 @@
   //   "MANAGER_CARE":       ["管理员关注OC1"]
   // }
   const JSON_CONFIG = {
-    url: "https://raw.giteeusercontent.com/xiao_ming007/torn-oc-dafuofan/raw/master/sh-oc-config.example.json",
+    url: "https://raw.giteeusercontent.com/xiao_ming007/torn-oc-dafuofan/raw/1001/sh-oc-config.example.json",
     cacheHours: 1,                // 缓存时间（小时）
   };
 
