@@ -1,11 +1,11 @@
 {
     "INFLUENCE": {
         "Ship Happyens": {
-            "Hustler": 20,
-            "Assassin": 20,
-            "Interrogator": 20,
-            "Engineer": 20,
-            "spy": 20
+            "Hustler": 20.00,
+            "Assassin": 20.00,
+            "Interrogator": 20.00,
+            "Engineer": 20.00,
+            "Spy": 20.00
         },
         "Mob Mentality": {
             "Looter #1": 33.9665,
