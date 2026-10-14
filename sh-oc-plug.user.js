@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         托恩帮派犯罪简化显示 - SH专供
 // @namespace    http://tampermonkey.net/
-// @version      1.0.0
+// @version      1.1.0
 // @description  SH专供
 // @author       ziyee原创 | mingMingMing抄袭魔改
 // @match        https://www.torn.com/factions.php?step=your*
@@ -9,6 +9,8 @@
 // @grant        GM_getValue
 // @grant        GM_xmlhttpRequest
 // @connect      raw.giteeusercontent.com
+// @updateURL    https://raw.giteeusercontent.com/xiao_ming007/torn-oc-dafuofan/raw/master/sh-daguof.user.js
+// @downloadURL  https://raw.giteeusercontent.com/xiao_ming007/torn-oc-dafuofan/raw/master/sh-daguof.user.js
 // ==/UserScript==
 
 (function () {
@@ -43,6 +45,14 @@
       warning: "#ff8c00",
       red: "#ff0000",
     },
+    STATUS: {
+      active:            "#62a362", // 绿色 - 进行中
+      paused:            "#b07d2a", // 暗橙色 - 暂停中
+      recruiting:        "#4682b4", // 蓝色 - 招募中
+      expiring:          "#9b59b6", // 紫色 - 过期中（红色留给不做的OC）
+      memberUnavailable: "#757947", // 暗橄榄绿 - 等玩家
+      unknown:           "#033649", // 深青色 - 未知
+    },
   };
 
   const formatTime = (num) => String(num).padStart(2, "0");
@@ -71,6 +81,7 @@
     MANAGER_CARE:       "json_MANAGER_CARE_SH",
     LAST_UPDATE:        "json_LAST_UPDATE_SH",
     DYNAMIC_RESTRICTION:"json_DYNAMIC_RESTRICTION_SH",
+    PLUGIN_INFO:        "json_PLUGIN_INFO_SH",
   };
 
   // ==================== 运行时数据变量 ====================
@@ -214,7 +225,162 @@
     } else {
       parent.insertBefore(msgContainer, parent.firstChild);
     }
+
+    // 帮助按钮，插在状态按钮旁边
+    if (!document.getElementById("oc-help-btn")) {
+      const helpBtn = document.createElement("div");
+      helpBtn.id = "oc-help-btn";
+      helpBtn.textContent = "查看插件说明";
+      Object.assign(helpBtn.style, {
+        display: "inline-flex",
+        alignItems: "center",
+        justifyContent: "center",
+        padding: "3px 8px",
+        marginLeft: "6px",
+        borderRadius: "4px",
+        background: "#4a5568",
+        color: "#fff",
+        fontSize: "12px",
+        fontWeight: "700",
+        cursor: "pointer",
+        flexShrink: "0",
+        userSelect: "none",
+      });
+      helpBtn.addEventListener("click", showHelpModal);
+      msgContainer.parentNode.insertBefore(helpBtn, msgContainer.nextSibling);
+    }
+
     return msgContainer;
+  }
+
+  /**
+   * 检查并展示公告（announcement 不为空时显示，每次数据加载后触发）
+   * 同一条公告只展示一次（用 GM 存储记录已读 hash）
+   */
+  function showAnnouncement() {
+    const info = GM_getValue(GM_STORAGE_KEYS.PLUGIN_INFO, null);
+    const announcement = info?.announcement || "";
+    if (!announcement.trim()) return;
+
+    // 用公告内容的简单 hash 判断是否已读
+    const seenKey = "oc_announcement_seen_SH";
+    const seenHash = GM_getValue(seenKey, "");
+    const currentHash = announcement.length + "_" + announcement.charCodeAt(0);
+    if (seenHash === currentHash) return;
+
+    if (document.getElementById("oc-announcement-banner")) return;
+
+    const banner = document.createElement("div");
+    banner.id = "oc-announcement-banner";
+    Object.assign(banner.style, {
+      position: "fixed", top: "0", left: "0", right: "0",
+      background: "#2c3e50", color: "#fff",
+      zIndex: "99999998",
+      padding: "10px 16px",
+      display: "flex", alignItems: "center", justifyContent: "space-between",
+      fontSize: "13px", lineHeight: "1.5",
+      boxShadow: "0 2px 8px rgba(0,0,0,0.4)",
+    });
+
+    banner.innerHTML = `
+      <span>📢 ${announcement}</span>
+      <button id="oc-announcement-close" style="background:rgba(255,255,255,0.2); border:none; color:#fff; padding:4px 10px; border-radius:4px; cursor:pointer; font-size:12px; margin-left:12px; flex-shrink:0;">知道了</button>
+    `;
+
+    document.body.appendChild(banner);
+
+    document.getElementById("oc-announcement-close").addEventListener("click", () => {
+      GM_setValue(seenKey, currentHash);
+      banner.remove();
+    });
+  }
+
+  function showHelpModal() {
+    if (document.getElementById("oc-help-modal")) return;
+
+    // 从存储读取，降级到硬编码默认值
+    const info = GM_getValue(GM_STORAGE_KEYS.PLUGIN_INFO, null);
+    const help = info?.help || {};
+    const colors = help.colors || {};
+    const features = help.features || [
+      "OC 卡片和卡片内岗位均已自动排序，绿色优先",
+      "空转时间：绿色 <1天，橙色 1-2天，红色 >2天",
+      "红色横幅【这个OC不做】表示黑名单或高级无配置",
+      "点击【已加载】可手动刷新云端数据",
+      "点卡片上的【📖 任务描述】可查看 OC 原始任务描述",
+    ];
+    const howTo   = help.howTo   || "OC 卡片已按推荐程度自动排序，从上到下、从左到右找空位加入即可。";
+    const contact = help.contact || "有 bug 请联系六神水和3明修复 🙏";
+
+    const green  = colors.green  || "你的成功率在最佳区间，优先选择。如果有停转的绿色岗位，优先加停转的。";
+    const yellow = colors.yellow || "成功率在可接受范围，绿色没有合适的再考虑黄色。同样优先停转的。";
+    const red    = colors.red    || "成功率不达标，Join 按钮已禁用，请勿强行加入。";
+    const black  = colors.black  || "该岗位无成功率配置（1-6 级 OC 常见），可以加入，按成功率高的优先。";
+
+    const featuresHtml = features.map(f => {
+      // 特殊处理"这个OC不做"高亮
+      const highlighted = f.replace(
+        /【这个OC不做】/g,
+        `<span style="background:rgba(201,42,42,1); color:#fff; padding:1px 6px; border-radius:3px; font-size:12px;">这个OC不做</span>`
+      );
+      return `<li>${highlighted}</li>`;
+    }).join("");
+
+    const modal = document.createElement("div");
+    modal.id = "oc-help-modal";
+    Object.assign(modal.style, {
+      position: "fixed", top: "0", left: "0", width: "100%", height: "100%",
+      background: "rgba(0,0,0,0.6)", zIndex: "99999999",
+      display: "flex", justifyContent: "center", alignItems: "center",
+    });
+
+    modal.innerHTML = `
+      <div style="background:#2c3e50; color:#fff; border-radius:10px; width:90%; max-width:460px; padding:24px; font-family:inherit; box-shadow:0 10px 30px rgba(0,0,0,0.5); font-size:13px; line-height:1.7;">
+        <div style="font-size:16px; font-weight:bold; margin-bottom:16px;">📖 大锅饭 OC 插件说明</div>
+
+        <div style="margin-bottom:14px;">
+          <div style="font-weight:bold; margin-bottom:6px;">如何找岗位</div>
+          <div style="color:#ccc;">${howTo}</div>
+        </div>
+
+        <div style="margin-bottom:6px; font-weight:bold;">岗位圆点颜色含义</div>
+
+        <div style="margin-bottom:10px; display:flex; align-items:flex-start; gap:8px;">
+          <span style="display:inline-block; width:12px; height:12px; border-radius:50%; background:#62a362; flex-shrink:0; margin-top:3px;"></span>
+          <div><span style="color:#62a362; font-weight:bold;">绿色 — 推荐加入</span><br><span style="color:#ccc;">${green}</span></div>
+        </div>
+
+        <div style="margin-bottom:10px; display:flex; align-items:flex-start; gap:8px;">
+          <span style="display:inline-block; width:12px; height:12px; border-radius:50%; background:rgba(240,140,0,1); flex-shrink:0; margin-top:3px;"></span>
+          <div><span style="color:rgba(240,140,0,1); font-weight:bold;">黄色 — 也能加</span><br><span style="color:#ccc;">${yellow}</span></div>
+        </div>
+
+        <div style="margin-bottom:10px; display:flex; align-items:flex-start; gap:8px;">
+          <span style="display:inline-block; width:12px; height:12px; border-radius:50%; background:rgba(201,42,42,1); flex-shrink:0; margin-top:3px;"></span>
+          <div><span style="color:rgba(201,42,42,1); font-weight:bold;">红色 — 别加</span><br><span style="color:#ccc;">${red}</span></div>
+        </div>
+
+        <div style="margin-bottom:14px; display:flex; align-items:flex-start; gap:8px;">
+          <span style="display:inline-block; width:12px; height:12px; border-radius:50%; background:rgba(0,0,0,0.75); flex-shrink:0; margin-top:3px; box-shadow:0 0 0 1px #666;"></span>
+          <div><span style="font-weight:bold;">黑色 — 无数据</span><br><span style="color:#ccc;">${black}</span></div>
+        </div>
+
+        <hr style="border-color:#444; margin:16px 0;">
+
+        <div style="font-weight:bold; margin-bottom:8px;">其他功能</div>
+        <ul style="color:#ccc; padding-left:18px; margin:0 0 14px 0;">${featuresHtml}</ul>
+
+        <div style="color:#aaa; font-size:12px;">${contact}</div>
+
+        <div style="text-align:right; margin-top:16px;">
+          <button id="oc-help-close" style="padding:6px 16px; border:none; background:#62a362; color:#fff; border-radius:6px; cursor:pointer; font-size:13px;">关闭</button>
+        </div>
+      </div>
+    `;
+
+    document.body.appendChild(modal);
+    document.getElementById("oc-help-close").addEventListener("click", () => modal.remove());
+    modal.addEventListener("click", (e) => { if (e.target === modal) modal.remove(); });
   }
 
   function showLoadingMessage() {
@@ -311,6 +477,7 @@
             const ocNotDo            = data.OC_NOT_DO          || [];
             const restrictionOcList  = data.RESTRICTION_OC_LIST|| [];
             const managerCare        = data.MANAGER_CARE       || [];
+            const pluginInfo         = data.PLUGIN_INFO        || null;
 
             GM_setValue(GM_STORAGE_KEYS.INFLUENCE,           influence);
             GM_setValue(GM_STORAGE_KEYS.CPRRange,            cprRange);
@@ -318,6 +485,7 @@
             GM_setValue(GM_STORAGE_KEYS.RESTRICTION_OC_LIST, restrictionOcList);
             GM_setValue(GM_STORAGE_KEYS.MANAGER_CARE,        managerCare);
             GM_setValue(GM_STORAGE_KEYS.LAST_UPDATE,         Date.now());
+            if (pluginInfo) GM_setValue(GM_STORAGE_KEYS.PLUGIN_INFO, pluginInfo);
 
             console.log(`[JSON] 数据拉取成功!`);
             console.log(`[JSON]   - OC_NOT_DO: ${ocNotDo.length} 条`);
@@ -456,12 +624,14 @@
           showSuccessMessage(true);
           loadDataFromStorage();
           requestAnimationFrame(() => applyOverlays());
+          showAnnouncement();
         })
         .catch((error) => {
           showErrorMessage(error.message);
         });
     } else {
       showSuccessMessage(true);
+      showAnnouncement();
     }
   }
 
@@ -564,14 +734,14 @@
         const [yellowMin, yellowMax] = cprRanges.yellowRange;
         const [greenMin, greenMax]   = cprRanges.greenRange;
 
-        if (playerCPR < yellowMin) {
+        if (playerCPR < greenMin) {
           cprHint = "CPR过低";
         } else if (playerCPR > greenMax) {
           cprHint = "CPR过高";
         } else if (greenMin <= greenMax && playerCPR >= greenMin && playerCPR <= greenMax) {
-          cprHint = "CPR合适";
-        } else if (playerCPR >= yellowMin && playerCPR <= yellowMax) {
-          cprHint = "CPR一般";
+          // 在绿色范围内，再看是否也在黄色范围（黄色优先，但提示仍为合适）
+          const inYellow = yellowMin <= yellowMax && playerCPR >= yellowMin && playerCPR <= yellowMax;
+          cprHint = inYellow ? "CPR一般" : "CPR合适";
         }
       }
     }
@@ -714,10 +884,7 @@
   }
 
   function applyCustomColorToOverlay(o) {
-    o.statusEl.style.backgroundColor = COLOR_CRIME_NAME_BG;
-    o.statusEl.style.color           = COLOR_CRIME_NAME_TEXT;
-    o.timerEl.style.backgroundColor  = COLOR_CRIME_NAME_BG;
-    o.timerEl.style.color            = COLOR_CRIME_NAME_TEXT;
+    // 상태와 타이머는 statusColor()가 설정한 색상을 유지, 이름/레벨만 통일
     o.nameEl.style.backgroundColor   = COLOR_CRIME_NAME_BG;
     o.nameEl.style.color             = COLOR_CRIME_NAME_TEXT;
     o.levelEl.style.backgroundColor  = COLOR_CRIME_NAME_BG;
@@ -752,11 +919,12 @@
   }
 
   function statusColor(status) {
-    if (status === "paused" || status === "member unavailable") return "#757947";
-    if (status === "active")     return "#62a362";
-    if (status === "recruiting") return "#4682b4";
-    if (status === "expiring")   return "#c92a2a";
-    return "#033649";
+    if (status === "active")             return COLORS.STATUS.active;
+    if (status === "paused")             return COLORS.STATUS.paused;
+    if (status === "recruiting")         return COLORS.STATUS.recruiting;
+    if (status === "expiring")           return COLORS.STATUS.expiring;
+    if (status === "member unavailable") return COLORS.STATUS.memberUnavailable;
+    return COLORS.STATUS.unknown;
   }
 
   // ==================== 核心功能函数 ====================
@@ -913,6 +1081,55 @@
     const secondGroup = document.createElement("div");
     Object.assign(secondGroup.style, { display: "flex", alignItems: "center", gap: "6px", flex: "1 1 auto", minWidth: "0" });
     secondGroup.append(nameEl, levelEl);
+
+    // 展开按钮：点击后显示/隐藏原始描述内容
+    const toggleBtn = document.createElement("button");
+    toggleBtn.textContent = "📖 任务描述";
+    Object.assign(toggleBtn.style, {
+      padding: "3px 8px", borderRadius: "4px",
+      border: "1px solid rgba(255,255,255,0.5)",
+      background: "rgba(70,130,180,0.8)", color: "#fff",
+      fontSize: "11px", fontWeight: "600",
+      cursor: "pointer", flexShrink: "0",
+      pointerEvents: "auto",
+      letterSpacing: "0.3px",
+    });
+    toggleBtn.addEventListener("click", () => {
+      const card = scenario.closest("[data-oc-id]");
+      if (!card) return;
+
+      // 已存在则移除（收起）
+      const existingDesc = card.nextElementSibling?.dataset?.ocDesc;
+      if (existingDesc) {
+        card.nextElementSibling.remove();
+        toggleBtn.textContent = "📖 任务描述";
+        return;
+      }
+
+      // 从原始子元素提取纯文字描述
+      const originalChildren = Array.from(scenario.children).filter(
+        (el) => !el.dataset.ocOverlay
+      );
+      const descText = originalChildren.map((el) => el.innerText || el.textContent).join("\n").trim();
+      if (!descText) return;
+
+      // 插入到卡片下方
+      const descDiv = document.createElement("div");
+      descDiv.dataset.ocDesc = "1";
+      Object.assign(descDiv.style, {
+        padding: "10px 14px",
+        background: "rgba(0,0,0,0.75)",
+        color: "#ccc",
+        fontSize: "13px",
+        lineHeight: "1.7",
+        borderRadius: "0 0 6px 6px",
+        marginTop: "-4px",
+      });
+      descDiv.textContent = descText;
+      card.parentNode.insertBefore(descDiv, card.nextSibling);
+      toggleBtn.textContent = "收起";
+    });
+    secondGroup.append(nameEl, levelEl, toggleBtn);
 
     overlay.append(firstGroup, secondGroup);
     scenario.appendChild(overlay);
