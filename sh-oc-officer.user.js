@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         SH OC 官面板（大锅饭统计与新开建议）
 // @namespace    http://tampermonkey.net/
-// @version      0.5.0
+// @version      0.5.3
 // @description  OC 官专用：统计大锅饭（7~8 级）OC 和人手，按三套安全余量和个人历史速度建议现在开几个，并给出原因文案
 // @author       mingMingMing
 // @match        https://www.torn.com/factions.php?step=your*
@@ -644,7 +644,9 @@
       const step = Math.max(0.5, Number(cfg.checkEvery) || 2);
       const rawChecks = decisionChecks(model.checks && model.checks.length ? model.checks : [0], cfg);
       // 滑动窗口：从现在起 checkEvery 小时内需要开的，就现在开。下一次看面板可能已经晚了
-      const checks = [...new Set(rawChecks.map((t) => (t <= step + 1e-9 ? 0 : t)))];
+      const mapped = [...new Set(rawChecks.map((t) => (t <= step + 1e-9 ? 0 : t)))];
+      // OC 官选了"暂时不开"：现在这个窗口里不再推荐，只看更晚的时刻
+      const checks = cfg.skipNow ? mapped.filter((t) => t > 1e-9) : mapped;
       const minGain = Number(cfg.nextMinGain) || 8;
       const maxOpens = Math.max(1, Number(cfg.planMaxOpens) || 6);
       const maxPerBatch = Math.max(1, Number(cfg.maxPerBatch) || 2);
@@ -732,14 +734,35 @@
     // 卡片标题和副标题
     function planText(model, plan) {
       const clk = (h) => fmtClock(model.now + h * H);
-      if (!plan.total) return { head: "不要再开", sub: "" };
+      // 摸鱼规划：现在不用开的时候，下一次要开大概在什么时候，在这之前不用看 OC。
+      // 要开的时刻 tau 前 checkEvery 小时这个窗口里你就该来看了，所以安心摸鱼到 tau - checkEvery
+      const step = Math.max(0.5, Number(model.cfg.checkEvery) || 2);
+      const cap = Number(model.cfg.deferMaxH) || 12;
+      let rest = "";
+      // 摸鱼到什么时候（相对现在的小时数），暂缓时用它定"暂缓到几点"
+      let restUntil = null;
+      if (!plan.total) {
+        restUntil = cap;
+        rest = `往后 ${cap} 小时（到 ${clk(cap)}）预计都不用开，可以摸鱼。之后以点"刷新"重新算为准`;
+      } else if (!plan.nowN) {
+        const g0 = plan.groups[0];
+        restUntil = Math.max(0, g0.tau - step);
+        const j = (g0.joiners || []).find((x) => x.from);
+        const why = j
+          ? `。原因：${clk(j.t)} ${j.from.name}${j.from.tag ? `（${j.from.tag}）` : ""} 结束放出人，${j.base != null ? `其中有人不开的话要干等约 ${fmtDur(j.base)}` : "其中有人没有合适的位置"}；比这更早开，新 OC 会先空着等人`
+          : `。原因：这时候开能让大家少干等约 ${r0(g0.gain)} 人·时`;
+        rest = `可以摸鱼到 ${clk(restUntil)}：${clk(g0.tau)} 之前要开 ${g0.n} 个，这之前不用看 OC${why}`;
+      }
+      if (!plan.total) return { head: "不要再开", sub: "", rest, restUntil };
       const gs = plan.groups;
       if (gs.length === 1) {
-        return { head: gs[0].tau > 1e-9 ? `${clk(gs[0].tau)} 再开 ${gs[0].n} 个` : `现在再开 ${gs[0].n} 个`, sub: "" };
+        return { head: gs[0].tau > 1e-9 ? `${clk(gs[0].tau)} 再开 ${gs[0].n} 个` : `现在再开 ${gs[0].n} 个`, sub: "", rest, restUntil };
       }
       return {
         head: `预估 ${clk(plan.lastAt)} 之前总共要再开 ${plan.total} 个，${plan.nowN ? `现在建议开 ${plan.nowN} 个` : "现在先别开"}`,
         sub: `分批：${gs.map((g) => `${g.tau > 1e-9 ? clk(g.tau) : "现在"} ${g.n} 个`).join(" → ")}`,
+        rest,
+        restUntil,
       };
     }
 
@@ -832,6 +855,8 @@
       // 怎么分批开，以及为什么
       T.push("");
       T.push("怎么分批开");
+      const restTxt = planText(model, plan).rest;
+      if (restTxt) T.push(`· 摸鱼规划：${restTxt}。到点前新刷出 OC 或有人退帮，结论会变，别错过点刷新。`);
       if (!plan.total) {
         T.push(`· 往后 ${cfg.planHorizonH} 小时预计不需要再开。`);
         if (rec.shortage) {
@@ -880,6 +905,7 @@
     const CFG_STORE = "sho_cfg";
     const CACHE_STORE = "sho_completed_cache";
     const PROFILE_STORE = "sho_profile";
+    const SKIP_STORE = "sho_skip";
     const API = "https://api.torn.com/v2/";
 
     // 进页面不拉数据：activated 为 false 时只显示一条标题栏，点"加载数据"才请求 Torn API
@@ -889,7 +915,10 @@
       activated: false, collapsed: false,
       // 当前看哪一套开法（下拉选择，记在本地）
       profileKey: GM_getValue(PROFILE_STORE, "hist") || "hist",
+      // OC 官选了"暂时不开"之后，到这个时间（秒）前不再推荐现在要开的，只显示下一次要关注的时间
+      skipUntil: Number(GM_getValue(SKIP_STORE, 0)) || 0,
     };
+    const skipActive = () => state.skipUntil > Date.now() / 1000;
 
     const getCfg = () => Object.assign({}, core.DEFAULT_CFG, GM_getValue(CFG_STORE, {}) || {});
     const esc = (s) => String(s == null ? "" : s).replace(/[&<>"']/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[ch]));
@@ -978,9 +1007,10 @@
       render();
     }
 
-    function compute() {
+    function compute(forceSkip) {
       if (!state.raw) return null;
       const cfg = getCfg();
+      if (forceSkip || skipActive()) cfg.skipNow = true;
       const model = core.buildModel(Object.assign({ now: Date.now() / 1000 }, state.raw), cfg);
       const stats = core.computeStats(model);
       const recs = core.recommend(model);
@@ -1039,7 +1069,7 @@
       const hasKey = !!GM_getValue(KEY_STORE, "");
       const upd = state.fetchedAt ? core.fmtClock(state.fetchedAt / 1000).slice(6) : "--:--";
       let html = `<div class="sho-head">
-        <span class="sho-title">OC 官面板 · 大锅饭</span> <span class="sho-muted">v0.5.0</span>
+        <span class="sho-title">OC 官面板 · 大锅饭</span> <span class="sho-muted">v0.5.3</span>
         <span class="sho-sub">${state.loading ? "加载中..." : state.activated ? `数据更新于 ${esc(upd)}` : hasKey ? '不会自动拉数据，点"加载数据"才请求 Torn API' : ""}</span>
         <span class="sho-sp"></span>
         ${hasKey ? (state.activated ? `<button data-act="refresh">刷新</button>` : `<button class="sho-pri" data-act="refresh">加载数据</button>`) : ""}
@@ -1180,7 +1210,11 @@
           <div class="sho-big">${head}</div>
           <div>预测停转 ${r0(r.stall)} 人·时，空转 ${r0(r.wait)} 人·时</div>
           ${nextLine ? `<div>${nextLine}</div>` : ""}
+          ${pt.rest ? `<div class="sho-pos">摸鱼规划：${esc(pt.rest)}</div>` : ""}
           <div>${badges.join("")}</div>
+          ${skipActive()
+    ? `<div class="sho-warn">你选了暂时不开，下面按"现在不开"重新算，到 ${esc(core.fmtClock(state.skipUntil))} 自动恢复。<button data-act="unsnooze">取消暂缓</button></div>`
+    : plan.nowN > 0 ? `<div><button data-act="snooze">暂时不开了，看下一次什么时候关注</button> <span class="sho-muted">觉得现在够了：不再推荐现在要开的，只显示下一次什么时候关注 OC</span></div>` : ""}
           <button data-act="reason" data-key="${p.key}" style="margin-top:4px">${open ? "原因 ▲" : "原因 ▼"}</button>
           ${reason}
         </div>`;
@@ -1205,6 +1239,22 @@
       else if (act === "settings") { state.showSettings = !state.showSettings; render(); }
       else if (act === "collapse") { state.collapsed = !state.collapsed; render(); }
       else if (act === "toggleFree") { state.showFree = !state.showFree; render(); }
+      else if (act === "snooze") {
+        // 先按"现在不开"算一遍，看下一次要关注 OC 是什么时候，暂缓到那个时候
+        const C0 = compute(true);
+        if (!C0) return;
+        const rec = C0.recs.find((x) => x.profile.key === state.profileKey) || C0.recs[0];
+        const pt = core.planText(C0.model, rec.plan);
+        const step = Math.max(0.5, Number(C0.cfg.checkEvery) || 2);
+        const h = pt.restUntil != null && pt.restUntil > 0.05 ? pt.restUntil : step;
+        state.skipUntil = C0.model.now + h * 3600;
+        GM_setValue(SKIP_STORE, state.skipUntil);
+        render();
+      } else if (act === "unsnooze") {
+        state.skipUntil = 0;
+        GM_setValue(SKIP_STORE, 0);
+        render();
+      }
       else if (act === "reason") {
         const k = t.dataset.key;
         state.openReason.has(k) ? state.openReason.delete(k) : state.openReason.add(k);
