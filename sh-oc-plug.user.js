@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         托恩帮派犯罪简化显示 - SH专供
 // @namespace    http://tampermonkey.net/
-// @version      1.1.0
+// @version      1.2.0
 // @description  SH专供
 // @author       ziyee原创 | mingMingMing抄袭魔改
 // @match        https://www.torn.com/factions.php?step=your*
