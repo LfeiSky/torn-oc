@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         SH OC 官面板（大锅饭统计与新开建议）
 // @namespace    http://tampermonkey.net/
-// @version      0.5.3
+// @version      0.5.4
 // @description  OC 官专用：统计大锅饭（7~8 级）OC 和人手，按三套安全余量和个人历史速度建议现在开几个，并给出原因文案
 // @author       mingMingMing
 // @match        https://www.torn.com/factions.php?step=your*
@@ -1034,6 +1034,10 @@
         #sho-panel .sho-body { padding: 8px 10px; }
         #sho-panel .sho-sec { margin-bottom: 10px; }
         #sho-panel .sho-sec-t { font-weight: bold; color: #fff; margin-bottom: 4px; }
+        #sho-panel { max-width: 100%; }
+        #sho-panel .sho-body, #sho-panel .sho-card, #sho-panel .sho-sec { min-width: 0; }
+        /* 手机上表格比屏幕宽时，在这一层里左右滑动，不会被挤到屏幕外看不到 */
+        #sho-panel .sho-scroll { overflow-x: auto; -webkit-overflow-scrolling: touch; max-width: 100%; }
         #sho-panel table { border-collapse: collapse; width: 100%; }
         #sho-panel th, #sho-panel td { border: 1px solid #444; padding: 2px 6px; text-align: center; white-space: nowrap; }
         /* Torn 浅色模式会直接给表格单元格设深色字，盖过面板的白色，所以这里用 !important 固定颜色 */
@@ -1069,7 +1073,7 @@
       const hasKey = !!GM_getValue(KEY_STORE, "");
       const upd = state.fetchedAt ? core.fmtClock(state.fetchedAt / 1000).slice(6) : "--:--";
       let html = `<div class="sho-head">
-        <span class="sho-title">OC 官面板 · 大锅饭</span> <span class="sho-muted">v0.5.3</span>
+        <span class="sho-title">OC 官面板 · 大锅饭</span> <span class="sho-muted">v0.5.4</span>
         <span class="sho-sub">${state.loading ? "加载中..." : state.activated ? `数据更新于 ${esc(upd)}` : hasKey ? '不会自动拉数据，点"加载数据"才请求 Torn API' : ""}</span>
         <span class="sho-sp"></span>
         ${hasKey ? (state.activated ? `<button data-act="refresh">刷新</button>` : `<button class="sho-pri" data-act="refresh">加载数据</button>`) : ""}
@@ -1139,11 +1143,11 @@
         const dur = mins >= 60 ? `${Math.floor(mins / 60)} 小时 ${mins % 60} 分` : `${mins} 分钟`;
         return `${dur}后（${core.fmtClock(C.model.now + m.doneH * 3600)}）`;
       };
-      return `<div class="sho-sec"><div class="sho-sec-t">大锅饭 OC</div><table>
+      return `<div class="sho-sec"><div class="sho-sec-t">大锅饭 OC</div><div class="sho-scroll"><table>
         <tr><th></th><th>7 级</th><th>8 级</th><th>合计</th></tr>
         ${rows.map(([t, f]) => `<tr><td class="sho-l">${t}</td><td>${f(L[7])}</td><td>${f(L[8])}</td><td>${f(L.all)}</td></tr>`).join("")}
         <tr><td class="sho-l">最快结束的 OC</td><td>${soon(7)}</td><td>${soon(8)}</td><td>${soon("all")}</td></tr>
-      </table></div>`;
+      </table></div></div>`;
     }
 
     function renderPeople(C) {
@@ -1160,19 +1164,19 @@
         <div>大锅饭 ${stats.capacity.pool} 人：在 OC 里 ${model.inBigCount} 人，空着 ${model.free.length} 人
           ${model.free.length ? `<button data-act="toggleFree">${state.showFree ? "收起名单" : "展开名单"}</button>` : ""}</div>`;
       if (state.showFree && model.free.length) {
-        html += `<table style="margin:4px 0"><tr><th>名字</th><th>已空多久</th><th>最近上线</th><th>平时出来后多久进（次数）</th></tr>
+        html += `<div class="sho-scroll"><table style="margin:4px 0"><tr><th>名字</th><th>已空多久</th><th>最近上线</th><th>平时出来后多久进（次数）</th></tr>
           ${model.free.map((f) => `<tr><td class="sho-l">${esc(f.name)}</td>
             <td>${f.freeSinceH == null ? "?" : f.freeSinceH < 1 ? "刚出来" : r0(f.freeSinceH) + " 小时"}</td>
             <td>${esc(f.lastActionRel || "?")}</td>
-            <td>${f.gapH == null ? "无记录" : core.fmtDur(f.gapH) + `（${f.samples}）`}</td></tr>`).join("")}</table>`;
+            <td>${f.gapH == null ? "无记录" : core.fmtDur(f.gapH) + `（${f.samples}）`}</td></tr>`).join("")}</table></div>`;
       }
       if (exParts.length) html += `<div class="sho-muted">不算人力：${exParts.join("，")}</div>`;
       html += `<div>剩余人力：空着 ${model.free.length} 人 − 下一批人出来前（${esc(tNextTxt)}）现有 OC 要 ${stats.needBeforeNext} 人 = <span class="${remCls}">${stats.remaining} 人</span>
         <span class="sho-muted">（停转的 ${stats.needStalled}、快到截止的 ${stats.needUpcoming}、已刷出没人进的 ${stats.unstarted}）</span></div>`;
-      html += `<table style="margin-top:4px"><tr><th></th>${stats.windows.map((w) => `<th>未来 ${w.w} 小时</th>`).join("")}</tr>
+      html += `<div class="sho-scroll"><table style="margin-top:4px"><tr><th></th>${stats.windows.map((w) => `<th>未来 ${w.w} 小时</th>`).join("")}</tr>
         <tr><td class="sho-l">从 OC 出来的人</td>${stats.windows.map((w) => `<td>${w.out}</td>`).join("")}</tr>
         <tr><td class="sho-l">要进人的空位</td>${stats.windows.map((w) => `<td>${w.need}</td>`).join("")}</tr>
-        <tr><td class="sho-l">富余（含现在空着的）</td>${stats.windows.map((w) => `<td class="${w.surplus < 0 ? "sho-neg" : ""}">${w.surplus}</td>`).join("")}</tr></table>`;
+        <tr><td class="sho-l">富余（含现在空着的）</td>${stats.windows.map((w) => `<td class="${w.surplus < 0 ? "sho-neg" : ""}">${w.surplus}</td>`).join("")}</tr></table></div>`;
       const cap = stats.capacity;
       html += `<div style="margin-top:4px">容量：现在 ${cap.current} 队 | 稳妥上限约 ${cap.safe ?? "?"} 队 | 理论上限约 ${cap.theoretical ? r0(cap.theoretical) : "?"} 队
         <span class="sho-muted">（按 ${cap.pool} 人和日志里的本子人数比例算）</span></div></div>`;
@@ -1199,9 +1203,9 @@
           reason = `<div class="sho-reason"><pre class="sho-copy" data-copy="${p.key}">${esc(text)}</pre>
             <button data-act="copy" data-key="${p.key}">复制</button>
             <div class="sho-muted" style="margin-top:4px">参考：一次性开齐的比较（上面的分批方案不是从这里选的）</div>
-            <table><tr><th>再开</th><th>什么时候开</th><th>空转</th><th>停转</th><th>合计（人·时）</th></tr>
+            <div class="sho-scroll"><table><tr><th>再开</th><th>什么时候开</th><th>空转</th><th>停转</th><th>合计（人·时）</th></tr>
             ${ks.map((k) => { const x = rec.rows.get(k); const when = k === 0 ? "-" : x.openAt > 1e-9 ? core.fmtClock(C.model.now + x.openAt * 3600) : "现在"; return `<tr><td>${k}</td><td>${when}</td><td>${r0(x.wait)}</td><td>${r0(x.stall)}</td><td>${r0(x.total)}</td></tr>`; }).join("")}
-            </table></div>`;
+            </table></div></div>`;
         }
         const sub = p.buffer == null ? "每人按自己历史" : `出来后 ${p.buffer} 小时内进`;
         const nextLine = esc(pt.sub);
