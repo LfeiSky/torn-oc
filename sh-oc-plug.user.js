@@ -1,10 +1,10 @@
 // ==UserScript==
 // @name         托恩帮派犯罪简化显示 - SH专供
 // @namespace    http://tampermonkey.net/
-// @version      1.2.0
+// @version      1.3.0
 // @description  SH专供
 // @author       ziyee原创 | mingMingMing抄袭魔改
-// @match        https://www.torn.com/factions.php?step=your*
+// @match        https://www.torn.com/*
 // @grant        GM_setValue
 // @grant        GM_getValue
 // @grant        GM_xmlhttpRequest
@@ -15,6 +15,10 @@
 
 (function () {
   "use strict";
+
+  // 防止 Torn SPA 或脚本镜像导致同一页面重复注入
+  if (document.documentElement.dataset.shOcPluginRunning === "1") return;
+  document.documentElement.dataset.shOcPluginRunning = "1";
 
   // ==================== 用户配置 ====================
   const MANAGER_MODE_ENABLED = false; // 管理员模式（true = 显示上传按钮，false = 只读）
@@ -96,80 +100,183 @@
   // ==================== 兜底默认数据（JSON 拉取失败时使用，同时用于本地调试） ====================
   const DEFAULT_OC_NOT_DO = [
     "No Reserve",
-    "Ship Happens",
   ];
+  const DEFAULT_RESTRICTION_OC_LIST = [];
   const DEFAULT_MANAGER_CARE = [];
   const DEFAULT_INFLUENCE = {
-    "Mob Mentality":         { "Looter #1": 33.9665, "Looter #2": 26.4885, "Looter #3": 18.3644, "Looter #4": 21.1805 },
-    "Pet Project":           { "Kidnapper": 30.9268, "Muscle": 32.6288, "Picklock": 36.4444 },
-    "First Aid and Abet":    { "Picklock": 26.0403, "Decoy": 30.7307, "Pickpocket": 43.229 },
-    "Cash Me if You Can":    { "Thief #1": 54.1813, "Thief #2": 28.0422, "Lookout": 17.7764 },
-    "Best of the Lot":       { "Picklock": 20.7337, "Car Thief": 19.5329, "Muscle": 43.6766, "Imitator": 16.0569 },
-    "Market Forces":         { "Enforcer": 29.4021, "Negotiator": 27.229, "Lookout": 16.3665, "Arsonist": 4.4564, "Muscle": 22.546 },
-    "Smoke and Wing Mirrors":{ "Car Thief": 50.8951, "Imitator": 27.1075, "Hustler #1": 9.0004, "Hustler #2": 12.997 },
-    "Snow Blind":            { "Hustler": 48.4053, "Imitator": 34.569, "Muscle #1": 8.5129, "Muscle #2": 8.5128 },
-    "Leave No Trace":        { "Techie": 29.011, "Negotiator": 34.1307, "Imitator": 36.8583 },
-    "Counter Offer":         { "Robber": 35.9451, "Looter": 6.9988, "Hacker": 12.1275, "Picklock": 16.5353, "Engineer": 28.3934 },
-    "Guardian Ángels":       { "Enforcer": 27.4044, "Hustler": 42.1025, "Engineer": 30.4931 },
-    "Honey Trap":            { "Enforcer": 26.9843, "Muscle #1": 30.8656, "Muscle #2": 42.1502 },
-    "Bidding War":           { "Robber #1": 7.101, "Driver": 12.5356, "Robber #2": 22.873, "Robber #3": 31.6705, "Bomber #1": 7.847, "Bomber #2": 17.9729 },
-    "Sneaky Git Grab":       { "Imitator": 17.5398, "Pickpocket": 50.8319, "Hacker": 14.4818, "Techie": 17.1465 },
-    "Blast from the Past":   { "Picklock #1": 10.8488, "Hacker": 12.0566, "Engineer": 24.0156, "Bomber": 15.6171, "Muscle": 34.5882, "Picklock #2": 2.8738 },
-    "Break the Bank":        { "Robber": 12.6969, "Muscle #1": 13.5197, "Muscle #2": 10.1035, "Thief #1": 2.9307, "Muscle #3": 31.6526, "Thief #2": 29.0965 },
-    "Stacking the Deck":     { "Cat Burglar": 23.4329, "Driver": 2.9567, "Hacker": 25.4383, "Imitator": 48.1721 },
-    "Clinical Precision":    { "Imitator": 43.3153, "Cat Burglar": 18.9391, "Assassin": 16.0582, "Cleaner": 21.6875 },
-    "Ace in the Hole":       { "Imitator": 21.0754, "Muscle #1": 18.2983, "Muscle #2": 24.6508, "Hacker": 28.3434, "Driver": 7.632 },
-    "Window of Opportunity": { "Engineer": 14.5534, "Looter #1": 19.5447, "Looter #2": 25.8023, "Muscle #1": 23.0868, "Muscle #2": 17.0128 },
-    "Thou Shalt Not Steal":  { "Thief": 12.3966, "Pickpocket": 37.8568, "Picklock": 49.7465 },
-    "Dish It Out":           { "Assassin": 37.338, "Engineer": 13.8671, "Muscle": 25.2438, "Saboteur #1": 14.6392, "Saboteur #2": 8.9117 },
-    "Cleared for Takeoff":   { "Assassin": 18.1558, "Imitator": 24.939, "Interrogator": 25.1839, "Lookout": 8.3728, "Pickpocket": 12.032, "Techie": 11.3164 },
-    "Lock Stock":            { "Muscle #1": 11.942, "Muscle #2": 11.942, "Hacker": 18.4076, "Smuggler": 17.4424, "Assassin": 40.266 },
-    "Hostile Takeover":      { "Hacker": 11.1545, "Engineer": 15.2404, "Cat Burglar": 16.003, "Kidnapper": 12.9808, "Negotiator": 23.9526, "Muscle": 20.6687 },
+    "Ship Happens":            { "Hustler": 25.98, "Assassin": 3.29, "Interrogator": 39.45, "Engineer": 15.62, "Spy": 15.66 },
+    "Mob Mentality":           { "Looter #1": 33.9665, "Looter #2": 26.4885, "Looter #3": 18.3644, "Looter #4": 21.1805 },
+    "Pet Project":             { "Kidnapper": 30.9268, "Muscle": 32.6288, "Picklock": 36.4444 },
+    "First Aid and Abet":      { "Picklock": 26.0403, "Decoy": 30.7307, "Pickpocket": 43.229 },
+    "Cash Me if You Can":      { "Thief #1": 54.1813, "Thief #2": 28.0422, "Lookout": 17.7764 },
+    "Best of the Lot":         { "Picklock": 20.7337, "Car Thief": 19.5329, "Muscle": 43.6766, "Imitator": 16.0569 },
+    "Market Forces":           { "Enforcer": 29.4021, "Negotiator": 27.229, "Lookout": 16.3665, "Arsonist": 4.4564, "Muscle": 22.546 },
+    "Smoke and Wing Mirrors":  { "Car Thief": 50.8951, "Imitator": 27.1075, "Hustler #1": 9.0004, "Hustler #2": 12.997 },
+    "Snow Blind":              { "Hustler": 48.4053, "Imitator": 34.569, "Muscle #1": 8.5129, "Muscle #2": 8.5128 },
+    "Leave No Trace":          { "Techie": 29.011, "Negotiator": 34.1307, "Imitator": 36.8583 },
+    "Counter Offer":           { "Robber": 35.9451, "Looter": 6.9988, "Hacker": 12.1275, "Picklock": 16.5353, "Engineer": 28.3934 },
+    "Guardian Ángels":         { "Enforcer": 27.4044, "Hustler": 42.1025, "Engineer": 30.4931 },
+    "Honey Trap":              { "Enforcer": 26.9843, "Muscle #1": 30.8656, "Muscle #2": 42.1502 },
+    "Bidding War":             { "Robber #1": 7.101, "Driver": 12.5356, "Robber #2": 22.873, "Robber #3": 31.6705, "Bomber #1": 7.847, "Bomber #2": 17.9729 },
+    "Sneaky Git Grab":         { "Imitator": 17.5398, "Pickpocket": 50.8319, "Hacker": 14.4818, "Techie": 17.1465 },
+    "Blast from the Past":     { "Picklock #1": 10.8488, "Hacker": 12.0566, "Engineer": 24.0156, "Bomber": 15.6171, "Muscle": 34.5882, "Picklock #2": 2.8738 },
+    "Break the Bank":          { "Robber": 12.6969, "Muscle #1": 13.5197, "Muscle #2": 10.1035, "Thief #1": 2.9307, "Muscle #3": 31.6526, "Thief #2": 29.0965 },
+    "Stacking the Deck":       { "Cat Burglar": 23.4329, "Driver": 2.9567, "Hacker": 25.4383, "Imitator": 48.1721 },
+    "Clinical Precision":      { "Imitator": 43.3153, "Cat Burglar": 18.9391, "Assassin": 16.0582, "Cleaner": 21.6875 },
+    "Ace in the Hole":         { "Imitator": 21.0754, "Muscle #1": 18.2983, "Muscle #2": 24.6508, "Hacker": 28.3434, "Driver": 7.632 },
+    "Window of Opportunity":   { "Engineer": 14.5534, "Looter #1": 19.5447, "Looter #2": 25.8023, "Muscle #1": 23.0868, "Muscle #2": 17.0128 },
+    "Thou Shalt Not Steal":    { "Thief": 12.3966, "Pickpocket": 37.8568, "Picklock": 49.7465 },
+    "Dish It Out":             { "Assassin": 37.338, "Engineer": 13.8671, "Muscle": 25.2438, "Saboteur #1": 14.6392, "Saboteur #2": 8.9117 },
+    "Cleared for Takeoff":     { "Assassin": 18.1558, "Imitator": 24.939, "Interrogator": 25.1839, "Lookout": 8.3728, "Pickpocket": 12.032, "Techie": 11.3164 },
+    "Lock Stock":              { "Muscle #1": 11.942, "Muscle #2": 11.942, "Hacker": 18.4076, "Smuggler": 17.4424, "Assassin": 40.266 },
+    "Hostile Takeover":        { "Hacker": 11.1545, "Engineer": 15.2404, "Cat Burglar": 16.003, "Kidnapper": 12.9808, "Negotiator": 23.9526, "Muscle": 20.6687 },
   };
   const DEFAULT_CPRRange = {
+    "Ship Happens": {
+      "Hustler":       { greenRange: [65, 100], yellowRange: [0, 0] },
+      "Assassin":      { greenRange: [60, 100], yellowRange: [0, 0] },
+      "Engineer":      { greenRange: [60, 100], yellowRange: [0, 0] },
+      "Interrogator":  { greenRange: [65, 100], yellowRange: [0, 0] },
+      "Spy":           { greenRange: [65, 100], yellowRange: [0, 0] },
+    },
     "Blast from the Past": {
-      "Picklock #1": { greenRange: [55, 100], yellowRange: [70, 100] },
-      "Hacker":      { greenRange: [55, 100], yellowRange: [70, 100] },
-      "Engineer":    { greenRange: [65, 100], yellowRange: [0, 0]    },
-      "Bomber":      { greenRange: [65, 100], yellowRange: [0, 0]    },
-      "Muscle":      { greenRange: [65, 100], yellowRange: [0, 0]    },
-      "Picklock #2": { greenRange: [55, 100], yellowRange: [65, 100] },
+      "Picklock #1":  { greenRange: [55, 100], yellowRange: [70, 100] },
+      "Hacker":       { greenRange: [55, 100], yellowRange: [70, 100] },
+      "Engineer":     { greenRange: [65, 100], yellowRange: [0, 0] },
+      "Bomber":       { greenRange: [65, 100], yellowRange: [0, 0] },
+      "Muscle":       { greenRange: [65, 100], yellowRange: [0, 0] },
+      "Picklock #2":  { greenRange: [55, 100], yellowRange: [65, 100] },
     },
     "Break the Bank": {
-      "Robber":    { greenRange: [65, 100], yellowRange: [0, 0]    },
-      "Muscle #1": { greenRange: [65, 100], yellowRange: [0, 0]    },
-      "Muscle #2": { greenRange: [60, 100], yellowRange: [0, 0]    },
-      "Thief #1":  { greenRange: [60, 100], yellowRange: [65, 100] },
-      "Muscle #3": { greenRange: [65, 100], yellowRange: [0, 0]    },
-      "Thief #2":  { greenRange: [65, 100], yellowRange: [0, 0]    },
+      "Robber":     { greenRange: [65, 100], yellowRange: [0, 0] },
+      "Muscle #1":  { greenRange: [65, 100], yellowRange: [0, 0] },
+      "Muscle #2":  { greenRange: [60, 100], yellowRange: [0, 0] },
+      "Thief #1":   { greenRange: [60, 100], yellowRange: [65, 100] },
+      "Muscle #3":  { greenRange: [65, 100], yellowRange: [0, 0] },
+      "Thief #2":   { greenRange: [65, 100], yellowRange: [0, 0] },
     },
     "Clinical Precision": {
-      "Imitator":    { greenRange: [65, 100], yellowRange: [0, 0] },
-      "Cat Burglar": { greenRange: [60, 100], yellowRange: [0, 0] },
-      "Assassin":    { greenRange: [60, 100], yellowRange: [0, 0] },
-      "Cleaner":     { greenRange: [60, 100], yellowRange: [0, 0] },
+      "Imitator":     { greenRange: [65, 100], yellowRange: [0, 0] },
+      "Cat Burglar":  { greenRange: [60, 100], yellowRange: [0, 0] },
+      "Assassin":     { greenRange: [60, 100], yellowRange: [0, 0] },
+      "Cleaner":      { greenRange: [60, 100], yellowRange: [0, 0] },
     },
     "Window of Opportunity": {
-      "Engineer":  { greenRange: [60, 100], yellowRange: [65, 100] },
-      "Looter #1": { greenRange: [55, 100], yellowRange: [74, 100] },
-      "Looter #2": { greenRange: [65, 100], yellowRange: [0, 0]    },
-      "Muscle #1": { greenRange: [65, 100], yellowRange: [0, 0]    },
-      "Muscle #2": { greenRange: [65, 100], yellowRange: [73, 100] },
+      "Engineer":   { greenRange: [60, 100], yellowRange: [65, 100] },
+      "Looter #1":  { greenRange: [55, 100], yellowRange: [74, 100] },
+      "Looter #2":  { greenRange: [65, 100], yellowRange: [0, 0] },
+      "Muscle #1":  { greenRange: [65, 100], yellowRange: [0, 0] },
+      "Muscle #2":  { greenRange: [65, 100], yellowRange: [73, 100] },
     },
     "Cleared for Takeoff": {
-      "Imitator":     { greenRange: [65, 100], yellowRange: [0, 0]    },
-      "Techie":       { greenRange: [55, 100], yellowRange: [72, 100] },
-      "Pickpocket":   { greenRange: [55, 100], yellowRange: [72, 100] },
-      "Lookout":      { greenRange: [55, 100], yellowRange: [65, 100] },
-      "Assassin":     { greenRange: [65, 100], yellowRange: [0, 0]    },
-      "Interrogator": { greenRange: [65, 100], yellowRange: [0, 0]    },
+      "Imitator":      { greenRange: [65, 100], yellowRange: [0, 0] },
+      "Techie":        { greenRange: [55, 100], yellowRange: [72, 100] },
+      "Pickpocket":    { greenRange: [55, 100], yellowRange: [72, 100] },
+      "Lookout":       { greenRange: [55, 100], yellowRange: [65, 100] },
+      "Assassin":      { greenRange: [65, 100], yellowRange: [0, 0] },
+      "Interrogator":  { greenRange: [65, 100], yellowRange: [0, 0] },
     },
   };
 
   // ==================== 状态显示 ====================
 
   let msgContainer = null;
+  let membershipContainer = null;
+  // null=尚未从当前 OC 状态确认；true=已加入；false=未加入。Completed 不改这个状态
+  let membershipState = null;
   let syncCooldown = false;
+
+  function getNativeOcIcon(statusList) {
+    const list = statusList || document.querySelector('#sidebarroot ul[class*="status-icons_"]');
+    return list ? list.querySelector(
+      'a[href*="/tab=crimes"][aria-label^="Organized Crime:" i]',
+    ) : null;
+  }
+
+  function removeSidebarOcReminder() {
+    document.getElementById("sh-oc-missing-sidebar")?.remove();
+    document.getElementById("sh-oc-missing-headline")?.remove();
+    document.getElementById("sh-oc-missing-icon")?.remove();
+  }
+
+  // 独立于 TornTools：只锚定 Torn 原生 sidebarroot 和 status-icons_。
+  // 原生正在进行 OC 图标不存在时，显示侧栏文字和一个醒目的 O。
+  function reconcileSidebarOcReminder() {
+    const sidebar = document.getElementById("sidebarroot");
+    const statusList = sidebar?.querySelector('ul[class*="status-icons_"]');
+    if (!statusList) { removeSidebarOcReminder(); return; }
+    if (getNativeOcIcon(statusList)) { removeSidebarOcReminder(); return; }
+
+    if (!document.getElementById("sh-oc-missing-style")) {
+      const style = document.createElement("style");
+      style.id = "sh-oc-missing-style";
+      style.textContent = `
+        #sh-oc-missing-sidebar { box-sizing:border-box; width:100%; padding:4px 10px; font-size:12px; line-height:18px; border-top:1px solid rgba(128,128,128,.35); }
+        #sh-oc-missing-sidebar a { color:#e67700 !important; font-weight:700; text-decoration:none; }
+        #sh-oc-missing-headline { display:inline; margin-right:8px; color:#ff922b !important; font-weight:700; text-decoration:none; white-space:nowrap; cursor:pointer; }
+        #sh-oc-missing-headline::after { content:" | "; margin-left:8px; color:rgba(160,160,160,.7); }
+        #sh-oc-missing-icon > a { display:flex !important; align-items:center; justify-content:center; width:100% !important; height:100% !important; box-sizing:border-box; border-radius:50%; background:#d35400 !important; color:#fff !important; font:900 14px/1 Arial,sans-serif !important; text-align:center; text-decoration:none !important; box-shadow:0 0 4px rgba(211,84,0,.85); }
+        @media screen and (max-width:784px) {
+          #sh-oc-missing-sidebar { display:none !important; }
+        }
+      `;
+      document.head.appendChild(style);
+    }
+
+    const ticker = Array.from(document.querySelectorAll("#topHeaderBanner .scroll-wrap"))
+      .find((el) => el.querySelector("a.headline, .headline-content"));
+    if (ticker) {
+      document.getElementById("sh-oc-missing-sidebar")?.remove();
+      if (!document.getElementById("sh-oc-missing-headline")) {
+        const content = ticker.querySelector(".headline-content");
+        const hint = document.createElement("span");
+        hint.id = "sh-oc-missing-headline";
+        hint.textContent = "OC: 还未加入";
+        hint.title = "打开帮派 OC 页面";
+        hint.setAttribute("role", "link");
+        hint.tabIndex = 0;
+        const openOc = (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          location.href = "/factions.php?step=your#/tab=crimes";
+        };
+        hint.addEventListener("click", openOc);
+        hint.addEventListener("keydown", (e) => {
+          if (e.key === "Enter" || e.key === " ") openOc(e);
+        });
+        content.insertBefore(hint, content.firstChild);
+      }
+    } else {
+      document.getElementById("sh-oc-missing-headline")?.remove();
+      if (!document.getElementById("sh-oc-missing-sidebar")) {
+        const row = document.createElement("div");
+        row.id = "sh-oc-missing-sidebar";
+        const link = document.createElement("a");
+        link.href = "/factions.php?step=your#/tab=crimes";
+        link.textContent = "OC: 还未加入";
+        row.appendChild(link);
+        statusList.parentElement.insertAdjacentElement("afterend", row);
+      }
+    }
+
+    if (!document.getElementById("sh-oc-missing-icon")) {
+      const item = document.createElement("li");
+      item.id = "sh-oc-missing-icon";
+      const link = document.createElement("a");
+      link.href = "/factions.php?step=your#/tab=crimes";
+      link.textContent = "O";
+      link.title = "OC: 还未加入";
+      link.setAttribute("aria-label", "OC: 还未加入");
+      item.appendChild(link);
+      statusList.insertBefore(item, statusList.firstChild);
+    }
+  }
+
+  function startSidebarOcReminder() {
+    reconcileSidebarOcReminder();
+    // 轻量轮询避免依赖 TornTools，也能应对 React 整个替换 sidebarroot
+    setInterval(reconcileSidebarOcReminder, 2000);
+  }
 
   function getStatusContainerParent() {
     const linksWrap = document.querySelector(".links-top-wrap");
@@ -251,6 +358,64 @@
     }
 
     return msgContainer;
+  }
+
+  function getCurrentPlayerId() {
+    const el = document.getElementById("torn-user");
+    if (!el || !el.value) return null;
+    try {
+      const id = JSON.parse(el.value).id;
+      return id == null ? null : String(id);
+    } catch (e) {
+      return null;
+    }
+  }
+
+  function cardContainsPlayer(card, playerId) {
+    if (!playerId) return false;
+    return Array.from(card.querySelectorAll('a[href*="/profiles.php?XID="]')).some((a) => {
+      try {
+        return new URL(a.getAttribute("href"), location.origin).searchParams.get("XID") === playerId;
+      } catch (e) {
+        return false;
+      }
+    });
+  }
+
+  function createMembershipContainer() {
+    const existing = document.getElementById("oc-membership-status");
+    if (existing) { membershipContainer = existing; return existing; }
+    if (membershipContainer && document.body.contains(membershipContainer)) return membershipContainer;
+
+    const sync = createStatusContainer();
+    membershipContainer = document.createElement("div");
+    membershipContainer.id = "oc-membership-status";
+    membershipContainer.textContent = "⚠ 还未加入 OC";
+    Object.assign(membershipContainer.style, {
+      display: "none", alignItems: "center", justifyContent: "center",
+      padding: "3px 8px", marginLeft: "6px", borderRadius: "4px",
+      background: "#c46a16", color: "#fff", fontSize: "12px",
+      fontWeight: "700", flexShrink: "0", whiteSpace: "nowrap",
+    });
+    const help = document.getElementById("oc-help-btn");
+    sync.parentNode.insertBefore(membershipContainer, help || sync.nextSibling);
+    return membershipContainer;
+  }
+
+  function updateMembershipStatus(cards) {
+    const box = createMembershipContainer();
+    const playerId = getCurrentPlayerId();
+    const rootReady = !!document.querySelector("#faction-crimes-root");
+    if (!playerId || !rootReady || !cards.length) { box.style.display = "none"; return; }
+
+    // Torn 自己的状态栏在已加入 OC 时包含语义明确的 Organized Crime 链接；当前卡片 XID 再作兜底
+    const globalOc = getNativeOcIcon();
+    const tab = getCurrentTab();
+    if (globalOc) membershipState = true;
+    else if (tab !== "completed") {
+      membershipState = Array.from(cards).some((card) => cardContainsPlayer(card, playerId));
+    }
+    box.style.display = membershipState === false ? "inline-flex" : "none";
   }
 
   /**
@@ -545,7 +710,7 @@
     if (OC_NOT_DO.size === 0 && influenceKeys.length === 0 && cprRangeKeys.length === 0) {
       if (isDebugMode) console.log("[数据] JSON数据为空，使用脚本内置默认数据");
       OC_NOT_DO           = new Set(DEFAULT_OC_NOT_DO);
-      RESTRICTION_OC_LIST = new Set([]);
+      RESTRICTION_OC_LIST = new Set(DEFAULT_RESTRICTION_OC_LIST);
       MANAGER_CARE        = new Set(DEFAULT_MANAGER_CARE);
       INFLUENCE           = DEFAULT_INFLUENCE;
       CPRRange            = DEFAULT_CPRRange;
@@ -601,15 +766,15 @@
     window.__jsonSyncClick = onManualSyncClick;
     removeAllMessages();
 
+    // 必须先载入本地/兜底配置，再做第一次卡片渲染；否则 7/8 级会因 CPRRange 暂时为空被误判为“不做”
+    loadDataFromStorage();
     startWatchingForCrimesList(applyOverlays);
     watchForCustomControl();
-
-    loadDataFromStorage();
 
     // isLocal 模式：强制使用本地硬编码数据，跳过GM存储和网络请求
     if (isLocal) {
       OC_NOT_DO           = new Set(DEFAULT_OC_NOT_DO);
-      RESTRICTION_OC_LIST = new Set([]);
+      RESTRICTION_OC_LIST = new Set(DEFAULT_RESTRICTION_OC_LIST);
       MANAGER_CARE        = new Set(DEFAULT_MANAGER_CARE);
       INFLUENCE           = DEFAULT_INFLUENCE;
       CPRRange            = DEFAULT_CPRRange;
@@ -677,12 +842,42 @@
     return CPRRange[matchedCrime][jobName];
   }
 
+  // 岗位结构兼容：优先用 BSU 已验证仍稳定的 slotHeader_，旧布局类只作兜底
+  function getSlotWrappers(card) {
+    const headers = Array.from(card.querySelectorAll('[class*="slotHeader_"]'));
+    if (headers.length) {
+      return [...new Set(headers.map((header) => {
+        let node = header.parentElement;
+        while (node && node !== card && !node.querySelector('[class*="slotBody_"]')) node = node.parentElement;
+        return node && node !== card ? node : header.parentElement;
+      }).filter(Boolean))];
+    }
+    const oldContainer = card.querySelector('[class*="notOpening_"]');
+    if (oldContainer) {
+      return Array.from(oldContainer.children).filter((node) => node.querySelector('[class*="slotBody_"]'));
+    }
+    return [...new Set(Array.from(card.querySelectorAll('[class*="slotBody_"]')).map((body) => {
+      let node = body.parentElement;
+      while (node && node !== card && !node.querySelector('[class*="slotHeader_"]')) node = node.parentElement;
+      return node && node !== card ? node : null;
+    }).filter(Boolean))];
+  }
+
+  function getSlotsContainer(card) {
+    const old = card.querySelector('[class*="notOpening_"]');
+    if (old) return old;
+    const wrappers = getSlotWrappers(card);
+    if (!wrappers.length) return null;
+    const parent = wrappers[0].parentElement;
+    return parent && wrappers.every((w) => w.parentElement === parent) ? parent : null;
+  }
+
   function getPlayerCPR(card, jobName) {
-    const jobElements = card.querySelectorAll(".wrapper___QkQL5");
+    const jobElements = getSlotWrappers(card);
     for (const element of jobElements) {
-      const jobTitleEl = element.querySelector(".title___d55Wy");
+      const jobTitleEl = element.querySelector('[class*="title_"]');
       if (jobTitleEl && jobTitleEl.textContent.trim() === jobName) {
-        const successChanceEl = element.querySelector(".successChance___GUnnx");
+        const successChanceEl = element.querySelector('[class*="successChance_"]');
         if (successChanceEl) {
           return parseInt(successChanceEl.textContent.trim(), 10);
         }
@@ -714,14 +909,14 @@
     if (matchedCrime && OC_NOT_DO.has(matchedCrime)) return "不参与";
 
     // lv7/lv8 无CPR数据 → 不参与
-    const levelVal   = card ? card.querySelector(".levelValue___r5hps") : null;
+    const levelVal   = card ? card.querySelector('[class*="levelValue_"]') : null;
     const crimeLevel = levelVal ? parseInt(levelVal.textContent.trim(), 10) : 0;
     if (crimeLevel >= 7 && !findMatchingCrimeName(crimeName, CPRRange)) return "不参与";
 
     if (matchedCrime && RESTRICTION_OC_LIST.has(matchedCrime)) {
-      const notOpening = card.querySelector(".notOpening____hcIm");
+      const notOpening = getSlotsContainer(card);
       if (notOpening) {
-        const memberCount = notOpening.querySelectorAll(".member___XqWNp").length;
+        const memberCount = notOpening.querySelectorAll('[class*="slotBody_"][class*="validSlot_"]').length;
         if (memberCount === 0) return "不参与";
       }
     }
@@ -756,14 +951,12 @@
   }
 
   function getIdleInfo(card, crimeName) {
-    const recruitEl = card.querySelector(".recruitRemainingTime___cL5_3");
-    const waitEl    = card.querySelector(".waiting___iXg1r, .peopleJoined___E4a2P");
-    if (!recruitEl) return null;
-
-    const remaining    = recruitEl.textContent.trim();
-    const waitText     = waitEl ? waitEl.textContent.trim() : "0";
-    const waitingCount = parseInt(waitText, 10) || 0;
-    const idleDays     = getIdleDays(remaining, waitingCount);
+    // 新 DOM 已移除 recruitRemainingTime_/waiting_/peopleJoined_；统一用主倒计时和空岗位数量
+    const timerEl = getSafeTimerElement(card);
+    if (!timerEl) return null;
+    const remaining = timerEl.textContent.trim();
+    const waitingCount = card.querySelectorAll('[class*="waitingJoin_"]').length;
+    const idleDays = getIdleDays(remaining, waitingCount);
     return { idleDays, waitingCount };
   }
 
@@ -836,16 +1029,16 @@
     }
 
     // lv7/lv8 无CPR数据 → 不做
-    const levelVal   = card ? card.querySelector(".levelValue___r5hps") : null;
+    const levelVal   = card ? card.querySelector('[class*="levelValue_"]') : null;
     const crimeLevel = levelVal ? parseInt(levelVal.textContent.trim(), 10) : 0;
     if (crimeLevel >= 7 && !findMatchingCrimeName(crimeName, CPRRange)) {
       return { text: "这个OC不做", title: "高等级OC无CPR配置，不参与", bgColor: COLORS.SPECIAL };
     }
 
     if (card && RESTRICTION_OC_LIST.has(crimeName)) {
-      const notOpening = card.querySelector(".notOpening____hcIm");
+      const notOpening = getSlotsContainer(card);
       if (notOpening) {
-        const memberCount = notOpening.querySelectorAll(".validSlot___Qgbiv").length;
+        const memberCount = notOpening.querySelectorAll('[class*="validSlot_"]').length;
         if (memberCount === 0) {
           return { text: "这个OC不做", title: "该OC被标记为不参与", bgColor: COLORS.SPECIAL };
         }
@@ -901,10 +1094,19 @@
 
   // ==================== 状态判断 ====================
 
+  // Torn 的 CSS Module 哈希会随前端构建变化；用语义前缀，并用倒计时文本筛掉岗位标题
+  function getSafeTimerElement(card) {
+    const phase = card.querySelector('[class*="phase_"]') || card;
+    for (const el of phase.querySelectorAll('[class*="title_"]')) {
+      if (/^\d{1,3}:\d{2}:\d{2}:\d{2}$/.test(el.textContent.trim())) return el;
+    }
+    return null;
+  }
+
   function getStatus(card) {
-    const phase = card.querySelector(".phase___hNuQ7");
+    const phase = card.querySelector('[class*="phase_"]');
     if (!phase) return "";
-    const icon = phase.querySelector(".iconContainer___Pgf1r");
+    const icon = phase.querySelector('[class*="iconContainer_"]');
     if (icon) return icon.getAttribute("aria-label");
     return "";
   }
@@ -929,15 +1131,50 @@
 
   // ==================== 核心功能函数 ====================
 
+  let roleActionLockUntil = 0;
+  let roleActionUnlockTimer = null;
+
+  function armRoleActionLock(ms = 2500) {
+    roleActionLockUntil = Math.max(roleActionLockUntil, Date.now() + ms);
+    if (roleActionUnlockTimer) clearTimeout(roleActionUnlockTimer);
+    roleActionUnlockTimer = setTimeout(() => scheduleCrimeRefresh(true), ms + 50);
+  }
+
+  function isRoleActionUiActive(card) {
+    if (Date.now() < roleActionLockUntil) return true;
+    const scope = card || document;
+    if (scope.querySelector?.('[class*="confirm" i]')) return true;
+
+    const root = card || document.querySelector("#faction-crimes-root, #faction-crimes, .faction-crimes-wrap, .content-wrapper");
+    const text = root?.textContent || "";
+    if (/Remove this role\?|Leave this role\?/i.test(text)) return true;
+
+    const active = document.activeElement;
+    const activeSlot = active?.closest?.('[class*="slotBody_"]');
+    return !!(activeSlot && activeSlot.closest("[data-oc-id]") && activeSlot.querySelector('[class*="slotMenu_"]'));
+  }
+
+  // 从打开岗位菜单开始冻结；确认/取消节点消失后，定时重扫会恢复正常排序
+  document.addEventListener("pointerdown", (e) => {
+    const action = e.target.closest?.("[data-oc-id] button, [data-oc-id] a");
+    if (!action) return;
+    const label = `${action.textContent || ""} ${action.getAttribute("aria-label") || ""}`;
+    if (/Leave Role|Remove from Role|Show available actions/i.test(label) || action.closest('[class*="confirm" i]')) {
+      armRoleActionLock();
+    }
+  }, true);
+
   /**
    * 对卡片内岗位排序：已有人的岗位保持原位，空位按 INFLUENCE 权重从高到低排列
    */
   function sortSlotsInCard(card) {
-    const notOpening = card.querySelector(".notOpening____hcIm");
+    if (isRoleActionUiActive(card)) return;
+    const notOpening = getSlotsContainer(card);
     if (!notOpening) return;
 
-    const crimeName = card.querySelector(".panelTitle____Ko9_")?.textContent.trim() || "";
-    const slots = Array.from(notOpening.children);
+    const crimeName = card.querySelector('[class*="panelTitle_"]')?.textContent.trim() || "";
+    const before = Array.from(notOpening.children);
+    const slots = before.slice();
 
     // CPR状态映射到排序优先级：green=0, yellow=1, red/null=2
     const cprPriority = (status) => {
@@ -947,8 +1184,8 @@
     };
 
     slots.sort((a, b) => {
-      const aIsValid = !!a.querySelector(".slotBody___qy1ah.validSlot___Qgbiv");
-      const bIsValid = !!b.querySelector(".slotBody___qy1ah.validSlot___Qgbiv");
+      const aIsValid = !!a.querySelector('[class*="slotBody_"][class*="validSlot_"]');
+      const bIsValid = !!b.querySelector('[class*="slotBody_"][class*="validSlot_"]');
 
       // 已有人的岗位置前，保持原相对顺序
       if (aIsValid && !bIsValid) return -1;
@@ -956,8 +1193,8 @@
       if (aIsValid && bIsValid)  return  0;
 
       // 空位：先按CPR状态分组（绿→黄→红/null），同组内按规则排序
-      const jobA = a.querySelector(".title___d55Wy")?.textContent.trim() || "";
-      const jobB = b.querySelector(".title___d55Wy")?.textContent.trim() || "";
+      const jobA = a.querySelector('[class*="title_"]')?.textContent.trim() || "";
+      const jobB = b.querySelector('[class*="title_"]')?.textContent.trim() || "";
 
       const cprStatusA = checkCPRRangeStatus(card, crimeName, jobA);
       const cprStatusB = checkCPRRangeStatus(card, crimeName, jobB);
@@ -987,14 +1224,16 @@
       return infB - infA;
     });
 
+    // 顺序没变就不动 DOM。每秒都重新 appendChild 会把岗位节点拆了再装，Torn 的"View Profile / Remove from Role"弹窗一碰就消失
+    if (slots.every((slot, i) => slot === before[i])) return;
     slots.forEach((slot) => notOpening.appendChild(slot));
   }
 
   function applyCornerNumbers(card) {
-    const notOpening = card.querySelector(".notOpening____hcIm");
+    const notOpening = getSlotsContainer(card);
     if (!notOpening) return;
 
-    const titleEl  = card.querySelector(".panelTitle____Ko9_");
+    const titleEl  = card.querySelector('[class*="panelTitle_"]');
     const crimeName= titleEl ? titleEl.textContent.trim() : "Unknown";
 
     notOpening.style.overflow = "visible";
@@ -1004,7 +1243,7 @@
       if (cs.position === "static") child.style.position = "relative";
       child.style.overflow = "visible";
 
-      const jobNameEl  = child.querySelector(".title___d55Wy");
+      const jobNameEl  = child.querySelector('[class*="title_"]');
       const jobName    = jobNameEl ? jobNameEl.textContent.trim() : "Unknown";
       const jobInfluence = Math.round(getInfluence(crimeName, jobName));
 
@@ -1035,13 +1274,16 @@
   }
 
   function ensureOverlay(card) {
-    const scenario = card.querySelector(".scenario___xSDuk");
+    const scenario = card.querySelector('[class*="scenario_"]');
     if (!scenario) return;
     if (scenario.querySelector("[data-oc-overlay]")) return;
-    if (scenario.querySelector(".failed___vUWp4")) return;
-    if (scenario.querySelector(".success___AwcQT")) return;
+    if (scenario.querySelector('[class*="failed_"]')) return;
+    if (scenario.querySelector('[class*="success_"]')) return;
 
     Array.from(scenario.children).forEach((child) => { child.style.display = "none"; });
+    // 新 DOM 把任务描述移到了 scenario 外面；简化模式默认隐藏，点“任务描述”再展开副本
+    const nativeDescription = card.querySelector('[class*="description_"]');
+    if (nativeDescription) nativeDescription.style.display = "none";
 
     scenario.style.position = "relative";
     const overlay = document.createElement("div");
@@ -1106,11 +1348,14 @@
         return;
       }
 
-      // 从原始子元素提取纯文字描述
-      const originalChildren = Array.from(scenario.children).filter(
-        (el) => !el.dataset.ocOverlay
-      );
-      const descText = originalChildren.map((el) => el.innerText || el.textContent).join("\n").trim();
+      // 新 DOM 的任务描述在 scenario 外面的 descriptionText_ 中；旧 DOM 才在 scenario 子元素里
+      const descriptionText = card.querySelector('[class*="descriptionText_"]') || card.querySelector('[class*="description_"]');
+      const descText = descriptionText
+        ? (descriptionText.innerText || descriptionText.textContent).trim()
+        : Array.from(scenario.children)
+          .filter((el) => !el.dataset.ocOverlay)
+          .map((el) => el.innerText || el.textContent)
+          .join("\n").trim();
       if (!descText) return;
 
       // 插入到卡片下方
@@ -1138,20 +1383,20 @@
   }
 
   function updateOverlay(card) {
-    const scenario = card.querySelector(".scenario___xSDuk");
+    const scenario = card.querySelector('[class*="scenario_"]');
     if (!scenario || !scenario._ocOverlay) return;
     const o = scenario._ocOverlay;
 
-    const titleEl  = card.querySelector(".panelTitle____Ko9_");
-    const levelVal = card.querySelector(".levelValue___r5hps");
-    const timerSrc = card.querySelector(".title___b7wYN");
+    const titleEl  = card.querySelector('[class*="panelTitle_"]');
+    const levelVal = card.querySelector('[class*="levelValue_"]');
+    const timerSrc = getSafeTimerElement(card);
 
     const crimeName  = titleEl  ? titleEl.textContent.trim()  : "Unknown";
     const crimeLevel = levelVal ? levelVal.textContent.trim() : "?";
     const status     = getStatus(card);
     const remaining  = timerSrc ? timerSrc.textContent.trim() : "";
 
-    const waitingSlots = card.querySelectorAll(".waitingJoin___nUKtz");
+    const waitingSlots = card.querySelectorAll('[class*="waitingJoin_"]');
     const waitingCount = waitingSlots.length;
 
     o.statusEl.textContent       = statusIcon(status);
@@ -1187,11 +1432,13 @@
 
     if (!isUseLevelColor) applyCustomColorToOverlay(o);
 
-    if (timerSrc && !o._observer) {
+    if (timerSrc && o._timerSrc !== timerSrc) {
+      if (o._observer) o._observer.disconnect();
+      o._timerSrc = timerSrc;
       o._observer = new MutationObserver(() => {
         const currentStatus      = getStatus(card);
         const currentRemaining   = timerSrc.textContent.trim();
-        const currentWaitingSlots= card.querySelectorAll(".waitingJoin___nUKtz");
+        const currentWaitingSlots= card.querySelectorAll('[class*="waitingJoin_"]');
         const currentWaitingCount= currentWaitingSlots.length;
 
         o.statusEl.textContent           = statusIcon(currentStatus);
@@ -1220,10 +1467,10 @@
   }
 
   function applyJoinButtonHighlights(card) {
-    const crimeName  = card.querySelector(".panelTitle____Ko9_")?.textContent.trim() || "";
-    const timerEl    = card.querySelector(".title___b7wYN");
+    const crimeName  = card.querySelector('[class*="panelTitle_"]')?.textContent.trim() || "";
+    const timerEl    = getSafeTimerElement(card);
     const remaining  = timerEl ? timerEl.textContent.trim() : "";
-    const waitingSlots = card.querySelectorAll(".waitingJoin___nUKtz");
+    const waitingSlots = card.querySelectorAll('[class*="waitingJoin_"]');
     const waitingCount = waitingSlots.length;
 
     if (waitingCount === 0 || !remaining) return;
@@ -1231,9 +1478,9 @@
     const idleDays = getIdleDays(remaining, waitingCount);
 
     waitingSlots.forEach((slot) => {
-      const joinBtn   = slot.querySelector(".joinButton___HHfqg");
+      const joinBtn   = slot.querySelector('[class*="joinButton_"]');
       if (!joinBtn) return;
-      const jobNameEl = slot.querySelector(".title___d55Wy");
+      const jobNameEl = slot.querySelector('[class*="title_"]');
       if (!jobNameEl) return;
       const jobName   = jobNameEl.textContent.trim();
       const cprStatus = checkCPRRangeStatus(card, crimeName, jobName);
@@ -1247,17 +1494,17 @@
   function applyPlanningIconCheck(card) {
     if (getCurrentTab() === "completed") return;
 
-    card.querySelectorAll(".wrapper___QkQL5").forEach((wrapper) => {
+    getSlotWrappers(card).forEach((wrapper) => {
       wrapper.style.boxShadow = "";
-      const titleEl = wrapper.querySelector(".title___d55Wy");
+      const titleEl = wrapper.querySelector('[class*="title_"]');
       if (titleEl) titleEl.style.color = "";
 
-      const slotIcon = wrapper.querySelector(".slotIcon___WefBk");
-      const slotBody = wrapper.querySelector(".slotBody___qy1ah");
+      const slotIcon = wrapper.querySelector('[class*="slotIcon_"]');
+      const slotBody = wrapper.querySelector('[class*="slotBody_"]');
       if (!slotIcon || !slotBody) return;
 
-      const hasPlanning  = slotIcon.querySelector(".planning___r8pY3") !== null;
-      const hasValidSlot = slotBody.classList.contains("validSlot___Qgbiv");
+      const hasPlanning  = slotIcon.querySelector('[class*="planning_"]') !== null;
+      const hasValidSlot = slotBody.className.includes("validSlot_");
 
       if (!hasPlanning && hasValidSlot && titleEl) {
         titleEl.style.color = "#ff0000";
@@ -1266,32 +1513,37 @@
   }
 
   function getCurrentTab() {
-    const buttons = document.querySelectorAll(".button___QqDaS");
-    for (const btn of buttons) {
-      if (btn.classList.contains("active___ILnLJ")) {
-        const tabName = btn.querySelector(".tabName___Ri9Gx");
-        if (tabName) {
-          const text = tabName.textContent.trim().toLowerCase();
-          if (text.includes("recruiting")) return "recruiting";
-          if (text.includes("planning"))   return "planning";
-          if (text.includes("completed"))  return "completed";
-        }
-      }
+    // 优先使用语义属性；Torn 没提供时再按 CSS Module 的语义前缀和文字判断
+    const candidates = document.querySelectorAll(
+      '[role="tab"], [class*="buttonsContainer_"] [class*="button_"], [class*="tabName_"]',
+    );
+    for (const el of candidates) {
+      const btn = el.matches('[role="tab"], [class*="button_"]') ? el : el.closest('[role="tab"], [class*="button_"]');
+      const active = btn && (
+        btn.getAttribute("aria-selected") === "true" ||
+        btn.className.includes("active_")
+      );
+      if (!active) continue;
+      const text = (el.matches('[class*="tabName_"]') ? el : btn.querySelector('[class*="tabName_"]') || btn).textContent.trim().toLowerCase();
+      if (text.includes("recruiting")) return "recruiting";
+      if (text.includes("planning")) return "planning";
+      if (text.includes("completed")) return "completed";
     }
-    return "unknown";
+    // 不确定时按招募页处理，避免 unknown 导致主功能整片跳过
+    return "recruiting";
   }
 
   function hasInvalidPlanningSlots(card) {
     if (getCurrentTab() === "recruiting" || getCurrentTab() === "completed") return false;
 
-    const wrappers = card.querySelectorAll(".wrapper___QkQL5");
+    const wrappers = getSlotWrappers(card);
     for (const wrapper of wrappers) {
-      const slotIcon = wrapper.querySelector(".slotIcon___WefBk");
-      const slotBody = wrapper.querySelector(".slotBody___qy1ah");
+      const slotIcon = wrapper.querySelector('[class*="slotIcon_"]');
+      const slotBody = wrapper.querySelector('[class*="slotBody_"]');
       if (!slotIcon || !slotBody) continue;
 
-      const hasPlanning  = slotIcon.querySelector(".planning___r8pY3") !== null;
-      const hasValidSlot = slotBody.classList.contains("validSlot___Qgbiv");
+      const hasPlanning  = slotIcon.querySelector('[class*="planning_"]') !== null;
+      const hasValidSlot = slotBody.className.includes("validSlot_");
       if (!hasPlanning && hasValidSlot) return true;
     }
     return false;
@@ -1300,15 +1552,15 @@
   function hasManagerCareLowCPR(card) {
     if (!MANAGER_MODE_ENABLED) return false;
 
-    const crimeName = card.querySelector(".panelTitle____Ko9_")?.textContent.trim() || "";
+    const crimeName = card.querySelector('[class*="panelTitle_"]')?.textContent.trim() || "";
     if (!MANAGER_CARE.has(crimeName)) return false;
 
-    const wrappers = card.querySelectorAll(".wrapper___QkQL5");
+    const wrappers = getSlotWrappers(card);
     for (const wrapper of wrappers) {
-      const slotBody = wrapper.querySelector(".slotBody___qy1ah");
-      if (!slotBody || !slotBody.classList.contains("validSlot___Qgbiv")) continue;
+      const slotBody = wrapper.querySelector('[class*="slotBody_"]');
+      if (!slotBody || !slotBody.className.includes("validSlot_")) continue;
 
-      const jobNameEl = wrapper.querySelector(".title___d55Wy");
+      const jobNameEl = wrapper.querySelector('[class*="title_"]');
       if (!jobNameEl) continue;
       const jobName   = jobNameEl.textContent.trim();
 
@@ -1326,23 +1578,26 @@
 
   function disableJoinButtons(card) {
     card.querySelectorAll("[data-oc-force-disabled]").forEach((btn) => {
+      // 只恢复插件自己改变的 disabled；Torn 原本禁用的按钮保持禁用
+      btn.disabled = btn.dataset.ocWasDisabled === "true";
+      delete btn.dataset.ocWasDisabled;
       delete btn.dataset.ocForceDisabled;
       btn.removeAttribute("title");
     });
 
-    const crimeName = card.querySelector(".panelTitle____Ko9_")?.textContent.trim() || "";
-    const levelVal  = card.querySelector(".levelValue___r5hps");
+    const crimeName = card.querySelector('[class*="panelTitle_"]')?.textContent.trim() || "";
+    const levelVal  = card.querySelector('[class*="levelValue_"]');
     const crimeLevel= levelVal ? parseInt(levelVal.textContent.trim(), 10) : 0;
     const isSpecial = OC_NOT_DO.has(crimeName) || (crimeLevel >= 7 && !findMatchingCrimeName(crimeName, CPRRange));
 
-    const waitingJoins = card.querySelectorAll(".waitingJoin___nUKtz");
+    const waitingJoins = card.querySelectorAll('[class*="waitingJoin_"]');
 
     waitingJoins.forEach((wj) => {
-      const joinBtn   = wj.querySelector(".joinButton___HHfqg");
+      const joinBtn   = wj.querySelector('[class*="joinButton_"]');
       if (!joinBtn) return;
       joinBtn.removeAttribute("title");
 
-      const jobNameEl = wj.querySelector(".title___d55Wy");
+      const jobNameEl = wj.querySelector('[class*="title_"]');
       if (!jobNameEl) return;
       const jobName   = jobNameEl.textContent.trim();
 
@@ -1357,6 +1612,7 @@
       if (statusInfo) joinBtn.title = statusInfo;
 
       if (shouldDisable) {
+        if (!joinBtn.dataset.ocForceDisabled) joinBtn.dataset.ocWasDisabled = String(joinBtn.disabled);
         joinBtn.disabled = true;
         joinBtn.dataset.ocForceDisabled = "true";
       }
@@ -1366,6 +1622,7 @@
   // ==================== 排序函数 ====================
 
   function sortCrimeCards() {
+    if (isRoleActionUiActive()) return;
     const firstCard = document.querySelector("[data-oc-id]");
     if (!firstCard) return;
     const container = firstCard.parentNode;
@@ -1373,32 +1630,28 @@
       (child) => child.matches && child.matches("[data-oc-id]"),
     );
     if (cards.length <= 1) return;
+    const before = cards.slice();
 
-    // 获取当前玩家ID，用于判断是否已加入某OC
-    let myId = null;
-    const tornUserEl = document.getElementById("torn-user");
-    if (tornUserEl && tornUserEl.value) {
-      try { myId = JSON.parse(tornUserEl.value).id; } catch (e) {}
-    }
+    const myId = getCurrentPlayerId();
 
     const weight = { "": 0, expiring: 1, paused: 2, recruiting: 3, active: 4 };
 
     const getActiveSortValue = (card) => {
-      const timerEl      = card.querySelector(".title___b7wYN");
+      const timerEl      = getSafeTimerElement(card);
       const remaining    = timerEl ? timerEl.textContent.trim() : "";
-      const waitingSlots = card.querySelectorAll(".waitingJoin___nUKtz");
+      const waitingSlots = card.querySelectorAll('[class*="waitingJoin_"]');
       const waitingCount = waitingSlots.length;
       if (waitingCount === 0) return 9999;
       return getIdleDays(remaining, waitingCount);
     };
 
     const getGroup = (card) => {
-      const crimeName = card.querySelector(".panelTitle____Ko9_")?.textContent.trim() || "";
-      const levelVal  = card.querySelector(".levelValue___r5hps");
+      const crimeName = card.querySelector('[class*="panelTitle_"]')?.textContent.trim() || "";
+      const levelVal  = card.querySelector('[class*="levelValue_"]');
       const crimeLevel= levelVal ? parseInt(levelVal.textContent.trim(), 10) : 0;
 
       // 我已加入的OC → 最高优先级置顶
-      if (myId && card.querySelector(`a[href*="/profiles.php?XID=${myId}"]`)) return -1;
+      if (myId && cardContainsPlayer(card, myId)) return -1;
 
       if (hasInvalidPlanningSlots(card)) return 0;
       if (hasManagerCareLowCPR(card))    return 0;
@@ -1408,14 +1661,14 @@
       if (crimeLevel >= 7 && !findMatchingCrimeName(crimeName, CPRRange)) return 4;
 
       if (RESTRICTION_OC_LIST.has(crimeName)) {
-        const notOpening = card.querySelector(".notOpening____hcIm");
+        const notOpening = getSlotsContainer(card);
         if (notOpening) {
-          const memberCount = notOpening.querySelectorAll(".validSlot___Qgbiv").length;
+          const memberCount = notOpening.querySelectorAll('[class*="validSlot_"]').length;
           if (memberCount === 0) return 5;
         }
       }
 
-      const waitingSlots = card.querySelectorAll(".waitingJoin___nUKtz");
+      const waitingSlots = card.querySelectorAll('[class*="waitingJoin_"]');
       if (waitingSlots.length === 0) return 2;
 
       let hasGreenYellow = false;
@@ -1423,7 +1676,7 @@
       let hasNull = false;
 
       for (const slot of waitingSlots) {
-        const jobNameEl = slot.querySelector(".title___d55Wy");
+        const jobNameEl = slot.querySelector('[class*="title_"]');
         if (!jobNameEl) continue;
         const jobName = jobNameEl.textContent.trim();
         const status  = checkCPRRangeStatus(card, crimeName, jobName);
@@ -1454,6 +1707,8 @@
       return 0;
     });
 
+    // 顺序没变就不动 DOM，原因同 sortSlotsInCard
+    if (cards.every((card, i) => card === before[i])) return;
     cards.forEach((card) => container.appendChild(card));
   }
 
@@ -1462,6 +1717,7 @@
     const isCompletedPage= currentTab === "completed";
 
     const cards = document.querySelectorAll("[data-oc-id]");
+    updateMembershipStatus(cards);
     cards.forEach((c) => {
       if (isCompletedPage) {
         applyCornerNumbers(c);
@@ -1479,72 +1735,64 @@
 
   // ==================== 卡片列表监听 ====================
 
-  let listAppearObserver  = null;
-  let listRemovalObserver = null;
-  let currentListElement  = null;
-  let processedCardIds    = new Set();
+  let listAppearObserver = null;
+  let listCallback = null;
+  let applyTimer = null;
 
-  function startWatchingForCrimesList(callback) {
-    if (listAppearObserver) listAppearObserver.disconnect();
-    let lastRun  = 0;
-    const interval = 200;
-    listAppearObserver = new MutationObserver(() => {
-      const now = Date.now();
-      if (now - lastRun < interval) return;
-      lastRun = now;
-      const list = document.querySelectorAll("[data-oc-id]");
-      if (list.length > 0) {
-        const first = list[0];
-        if (!currentListElement) {
-          if (isDebugMode) console.log("[data-oc-id] 出现了,一共 " + list.length + " 个");
-          currentListElement = first;
-          list.forEach((card) => { processedCardIds.add(card.dataset.ocId); });
-          onCrimesListAppeared(first, callback);
-          watchCrimesListRemoval(first, callback);
-        } else {
-          const newCards = [];
-          list.forEach((card) => {
-            const cardId = card.dataset.ocId;
-            if (!processedCardIds.has(cardId)) {
-              newCards.push(card);
-              processedCardIds.add(cardId);
-            }
-          });
-          if (newCards.length > 0) {
-            if (isDebugMode) console.log("[data-oc-id] 检测到新卡片 " + newCards.length + " 个");
-            newCards.forEach((card) => { applyOneOverlay(card); });
-            requestAnimationFrame(() => sortCrimeCards());
-          }
-        }
-      }
-    });
-    listAppearObserver.observe(document.body, { childList: true, subtree: true });
-    if (isDebugMode) console.log("🔍 开始监听 [data-oc-id] 的出现和变化");
+  function getObserverTarget() {
+    return document.querySelector("#faction-crimes-root") ||
+      document.querySelector("#faction-crimes") ||
+      document.querySelector(".faction-crimes-wrap") ||
+      document.querySelector(".faction-crimes") ||
+      document.querySelector(".content-wrapper") ||
+      document.body;
   }
 
-  function watchCrimesListRemoval(listElement, callback) {
-    const parent = listElement.parentNode;
-    if (!parent) {
-      currentListElement = null;
-      processedCardIds.clear();
-      return startWatchingForCrimesList(callback);
-    }
-    let lastRun  = 0;
-    const interval = 200;
-    listRemovalObserver = new MutationObserver(() => {
-      const now = Date.now();
-      if (now - lastRun < interval) return;
-      lastRun = now;
-      if (!document.body.contains(listElement)) {
-        if (isDebugMode) console.log("[data-oc-id] 被移除了");
-        listRemovalObserver.disconnect();
-        currentListElement = null;
-        processedCardIds.clear();
-        startWatchingForCrimesList(callback);
-      }
+  function observeCrimeChanges() {
+    if (!listAppearObserver) return;
+    listAppearObserver.observe(getObserverTarget(), {
+      childList: true, subtree: true, attributes: true,
+      attributeFilter: ["class", "aria-selected"],
     });
-    listRemovalObserver.observe(parent, { childList: true, subtree: true });
-    if (isDebugMode) console.log("👀 开始监听 [data-oc-id] 的消失与变化");
+  }
+
+  // React 会复用同一个 data-oc-id 节点，只按“新 ID”处理会漏掉页签切换和内部结构重建。
+  // 这里在结构稳定后重扫全部当前卡片；执行时先断开 observer，避免插件自己的 DOM 注入触发循环。
+  function scheduleCrimeRefresh(immediate = false) {
+    if (applyTimer) clearTimeout(applyTimer);
+    const run = () => {
+      applyTimer = null;
+      if (listAppearObserver) listAppearObserver.disconnect();
+      try {
+        if (listCallback) listCallback();
+      } catch (e) {
+        console.error("[SH OC] 页面增强失败:", e);
+      } finally {
+        observeCrimeChanges();
+      }
+    };
+    if (immediate) run();
+    else applyTimer = setTimeout(run, 150);
+  }
+
+  function startWatchingForCrimesList(callback) {
+    listCallback = callback;
+    if (listAppearObserver) listAppearObserver.disconnect();
+    listAppearObserver = new MutationObserver((mutations) => {
+      const isOwnNode = (node) => node && node.nodeType === 1 && (
+        node.matches?.(".oc-corner-index, [data-oc-overlay], #oc-membership-status") ||
+        node.closest?.("[data-oc-overlay], #oc-membership-status")
+      );
+      const relevant = mutations.some((m) => {
+        if (m.type === "attributes") return true;
+        const changed = [...m.addedNodes, ...m.removedNodes];
+        return changed.some((node) => !isOwnNode(node));
+      });
+      if (relevant) scheduleCrimeRefresh();
+    });
+    observeCrimeChanges();
+    scheduleCrimeRefresh(true);
+    if (isDebugMode) console.log("🔍 开始监听 OC 页面结构变化");
   }
 
   function applyOneOverlay(card) {
@@ -1575,7 +1823,7 @@
     if (!MANAGER_MODE_ENABLED) return null;
     if (customControlContainer) return customControlContainer;
 
-    const difficultyDesc = document.querySelector(".currentDifficultyDescription___itwYT");
+    const difficultyDesc = document.querySelector('[class*="currentDifficultyDescription_"]');
     if (!difficultyDesc) return null;
     const parent = difficultyDesc.parentElement;
     if (!parent) return null;
@@ -1656,8 +1904,9 @@
   }
 
   function watchForCustomControl() {
+    if (!MANAGER_MODE_ENABLED) return;
     const checkAndCreate = () => {
-      const difficultyDesc = document.querySelector(".currentDifficultyDescription___itwYT");
+      const difficultyDesc = document.querySelector('[class*="currentDifficultyDescription_"]');
       if (difficultyDesc && !customControlContainer) createCustomControl();
     };
     setTimeout(checkAndCreate, 500);
@@ -1666,5 +1915,16 @@
   }
 
   // ==================== 启动 ====================
-  initData();
+  const start = () => {
+    // 侧栏未加入提示全站运行，但只依赖 Torn 原生 DOM
+    startSidebarOcReminder();
+
+    // 卡片增强和配置网络请求只在 faction 页面运行
+    if (location.pathname.toLowerCase() !== "/factions.php") return;
+    initData();
+    window.addEventListener("hashchange", () => scheduleCrimeRefresh(true));
+    window.addEventListener("popstate", () => scheduleCrimeRefresh(true));
+  };
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", start, { once: true });
+  else start();
 })();
