@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         托恩帮派犯罪简化显示 - SH专供
 // @namespace    http://tampermonkey.net/
-// @version      1.3.0
+// @version      1.3.1
 // @description  SH专供
 // @author       ziyee原创 | mingMingMing抄袭魔改
 // @match        https://www.torn.com/*
@@ -202,6 +202,10 @@
   // 独立于 TornTools：只锚定 Torn 原生 sidebarroot 和 status-icons_。
   // 原生正在进行 OC 图标不存在时，显示侧栏文字和一个醒目的 O。
   function reconcileSidebarOcReminder() {
+    // 飞行途中或身处海外时，Torn 会把 OC 状态改成另一种信息卡，不在原生图标栏里；此时不显示“未加入”避免误报
+    const traveling = document.body?.dataset.traveling === "true" || document.body?.dataset.abroad === "true";
+    if (traveling) { removeSidebarOcReminder(); return; }
+
     const sidebar = document.getElementById("sidebarroot");
     const statusList = sidebar?.querySelector('ul[class*="status-icons_"]');
     if (!statusList) { removeSidebarOcReminder(); return; }
