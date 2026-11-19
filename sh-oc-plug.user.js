@@ -1,7 +1,7 @@
-// ==UserScript==
+﻿// ==UserScript==
 // @name         托恩帮派犯罪简化显示 - SH专供
 // @namespace    http://tampermonkey.net/
-// @version      1.3.1
+// @version      1.3.3
 // @description  SH专供
 // @author       ziyee原创 | mingMingMing抄袭魔改
 // @match        https://www.torn.com/*
@@ -182,15 +182,32 @@
 
   let msgContainer = null;
   let membershipContainer = null;
-  // null=尚未从当前 OC 状态确认；true=已加入；false=未加入。Completed 不改这个状态
+  // null=尚未判定；"joined"=已加入；"not-joined"=确定未加入；"unknown"=证据不足（不提示）
   let membershipState = null;
   let syncCooldown = false;
 
   function getNativeOcIcon(statusList) {
     const list = statusList || document.querySelector('#sidebarroot ul[class*="status-icons_"]');
-    return list ? list.querySelector(
-      'a[href*="/tab=crimes"][aria-label^="Organized Crime:" i]',
-    ) : null;
+    if (!list || !isElementVisible(list)) return null;
+    // 优先按 aria-label 认：OC 未满/已满、招募/计划/进行中的图标文案都以 Organized Crime 开头。
+    // 不要写死冒号：Torn 换分隔符（"Organized Crime: Recruiting" / "Organized Crime Recruiting"）时前缀匹配照样成立
+    const byLabel = list.querySelector('[aria-label^="Organized Crime" i]');
+    if (byLabel && isElementVisible(byLabel)) return byLabel;
+    // 少数布局里图标没有 aria-label，只保留指向 crimes 页签的链接
+    return list.querySelector('a[href*="/tab=crimes"]');
+  }
+
+  // 飞行/海外时 Torn 会把状态栏整块换成旅行卡，原生 OC 图标的“缺失”不能当作“未加入”
+  function isTravelingPage() {
+    const data = document.body?.dataset;
+    return data?.traveling === "true" || data?.abroad === "true";
+  }
+
+  // 隐藏的侧栏（手机布局里常见）不能当成“状态栏存在”，否则会误判成未加入
+  function isElementVisible(el) {
+    if (!el) return false;
+    const rect = el.getBoundingClientRect();
+    return rect.width > 0 && rect.height > 0;
   }
 
   function removeSidebarOcReminder() {
@@ -203,8 +220,7 @@
   // 原生正在进行 OC 图标不存在时，显示侧栏文字和一个醒目的 O。
   function reconcileSidebarOcReminder() {
     // 飞行途中或身处海外时，Torn 会把 OC 状态改成另一种信息卡，不在原生图标栏里；此时不显示“未加入”避免误报
-    const traveling = document.body?.dataset.traveling === "true" || document.body?.dataset.abroad === "true";
-    if (traveling) { removeSidebarOcReminder(); return; }
+    if (isTravelingPage()) { removeSidebarOcReminder(); return; }
 
     const sidebar = document.getElementById("sidebarroot");
     const statusList = sidebar?.querySelector('ul[class*="status-icons_"]');
@@ -406,20 +422,55 @@
     return membershipContainer;
   }
 
+  // 是否已加入 OC：只表态能证明的结论，证明不了就返回 unknown（不提示，避免误报）。
+  // 返回 { state, reason }，reason 用于控制台日志。
+  // 4 种组合：
+  //   未满 + 未飞行：未满的 OC 一定出现在 Recruiting 页，卡片里扫到自己的 XID → 已加入；
+  //                  桌面侧栏另有原生 OC 图标可作第二证据。
+  //   已满 + 未飞行：自己的卡片不在 Recruiting 页（转到 Planning/Active），扫不到自己 ≠ 未加入；
+  //                  桌面靠侧栏图标判定，手机没有侧栏 → 无法判定。
+  //   未满 + 飞行：  状态栏被旅行卡替换，图标缺失不能当作未加入，只能靠卡片。
+  //   已满 + 飞行：  两个信号都没有 → 无法判定。
+  function resolveMembershipState(cards) {
+    const list = cards ? Array.from(cards) : [];
+    const playerId = getCurrentPlayerId();
+
+    // 证据 1：桌面侧栏的原生 OC 图标（OC 未满/已满都在）
+    if (getNativeOcIcon()) {
+      return { state: "joined", reason: "侧栏有原生 OC 状态图标" };
+    }
+
+    // 证据 2：当前页任意卡片里出现自己的 XID
+    if (playerId && list.length && list.some((card) => cardContainsPlayer(card, playerId))) {
+      return { state: "joined", reason: "当前页卡片里扫到自己的 XID" };
+    }
+
+    // 飞行/海外：状态栏不可信，卡片可能还没渲染
+    if (isTravelingPage()) {
+      return { state: "unknown", reason: "飞行/海外，状态栏被旅行卡替换且卡片里没有自己" };
+    }
+
+    // 桌面：状态栏存在却没有 OC 图标 → 确定不在 OC 里
+    if (isElementVisible(document.querySelector('#sidebarroot ul[class*="status-icons_"]'))) {
+      return { state: "not-joined", reason: "桌面状态栏存在但没有 OC 图标" };
+    }
+
+    // 手机布局没有状态栏，而满员的 OC 又不在当前页 → 判定不了，宁可不提示
+    return { state: "unknown", reason: "无可视状态栏（手机布局）且卡片里没有自己，满员 OC 可能不在当前页" };
+  }
+
   function updateMembershipStatus(cards) {
     const box = createMembershipContainer();
-    const playerId = getCurrentPlayerId();
-    const rootReady = !!document.querySelector("#faction-crimes-root");
-    if (!playerId || !rootReady || !cards.length) { box.style.display = "none"; return; }
+    const { state, reason } = resolveMembershipState(cards);
 
-    // Torn 自己的状态栏在已加入 OC 时包含语义明确的 Organized Crime 链接；当前卡片 XID 再作兜底
-    const globalOc = getNativeOcIcon();
-    const tab = getCurrentTab();
-    if (globalOc) membershipState = true;
-    else if (tab !== "completed") {
-      membershipState = Array.from(cards).some((card) => cardContainsPlayer(card, playerId));
+    // 首次判定和状态变化时各打一条 info，避免每秒刷屏
+    if (membershipState === null || state !== membershipState) {
+      const from = membershipState === null ? "首次判定" : membershipState;
+      console.info(`[SH OC] 是否已加入 OC：${from} → ${state}（${reason}）`);
+      membershipState = state;
     }
-    box.style.display = membershipState === false ? "inline-flex" : "none";
+
+    box.style.display = membershipState === "not-joined" ? "inline-flex" : "none";
   }
 
   /**
@@ -1233,12 +1284,112 @@
     slots.forEach((slot) => notOpening.appendChild(slot));
   }
 
+  // ==================== 岗位提示气泡 ====================
+  // 移动端浏览器会把原生 title 当成长按弹窗，显示后手指移开也不会消失。
+  // 这里改成自绘气泡：鼠标悬停显示；角标还支持点一下显示、再点一下/点别处/4 秒后消失。
+  const OC_TIP_ID = "oc-cpr-tip";
+  let ocTipAnchor = null;
+  let ocTipHideTimer = null;
+  let ocTipDismissReady = false;
+
+  function initOcTipDismiss() {
+    if (ocTipDismissReady) return;
+    ocTipDismissReady = true;
+    document.addEventListener("pointerdown", (e) => {
+      if (!ocTipAnchor) return;
+      // 点在角标上交给角标自己的 click 处理（第二次点击=关闭）
+      if (e.target?.closest?.(".oc-corner-index")) return;
+      hideOcTip();
+    }, true);
+    window.addEventListener("scroll", () => hideOcTip(), true);
+    window.addEventListener("resize", () => hideOcTip(), { passive: true });
+    document.addEventListener("keydown", (e) => { if (e.key === "Escape") hideOcTip(); });
+  }
+
+  function getOcTipEl() {
+    let el = document.getElementById(OC_TIP_ID);
+    if (el) return el;
+    el = document.createElement("div");
+    el.id = OC_TIP_ID;
+    Object.assign(el.style, {
+      position: "fixed", left: "0", top: "0", zIndex: "2147483000",
+      maxWidth: "220px", padding: "4px 8px", borderRadius: "4px",
+      background: "rgba(20,20,20,0.95)", color: "#fff",
+      fontSize: "12px", lineHeight: "1.5", textAlign: "left",
+      pointerEvents: "none", display: "none",
+      boxShadow: "0 2px 8px rgba(0,0,0,0.45)",
+    });
+    document.body.appendChild(el);
+    return el;
+  }
+
+  function hideOcTip() {
+    if (ocTipHideTimer) { clearTimeout(ocTipHideTimer); ocTipHideTimer = null; }
+    ocTipAnchor = null;
+    const el = document.getElementById(OC_TIP_ID);
+    if (el) el.style.display = "none";
+  }
+
+  function showOcTip(anchor, text) {
+    if (!anchor || !anchor.isConnected) { hideOcTip(); return; }
+    const msg = (text || "").trim();
+    if (!msg) { hideOcTip(); return; }
+
+    const tip = getOcTipEl();
+    tip.textContent = msg;
+    tip.style.display = "block";
+    tip.style.visibility = "hidden";
+
+    const margin = 6;
+    const a = anchor.getBoundingClientRect();
+    const t = tip.getBoundingClientRect();
+    let left = a.left + a.width / 2 - t.width / 2;
+    left = Math.max(margin, Math.min(left, window.innerWidth  - t.width  - margin));
+    let top  = a.top - t.height - 8;
+    if (top < margin) top = a.bottom + 8;
+    top = Math.max(margin, Math.min(top, window.innerHeight - t.height - margin));
+
+    tip.style.left = `${Math.round(left)}px`;
+    tip.style.top  = `${Math.round(top)}px`;
+    tip.style.visibility = "visible";
+    ocTipAnchor = anchor;
+  }
+
+  // 文案放在 data-oc-tip 上，不再写 title。touch=true 允许点按显示（角标）；
+  // 真实按钮（Join）只做鼠标悬停，避免触屏点按被气泡截走。
+  function bindOcTip(el, options = {}) {
+    if (!el || el.dataset.ocTipBound === "1") return;
+    el.dataset.ocTipBound = "1";
+    initOcTipDismiss();
+    const text = () => el.dataset.ocTip || "";
+
+    el.addEventListener("pointerenter", (e) => {
+      if (e.pointerType && e.pointerType !== "mouse") return;
+      if (text()) showOcTip(el, text());
+    });
+    el.addEventListener("pointerleave", (e) => {
+      if (e.pointerType && e.pointerType !== "mouse") return;
+      if (ocTipAnchor === el) hideOcTip();
+    });
+
+    if (!options.touch) return;
+    el.addEventListener("click", (e) => {
+      // 角标只是指示器，点它不要连带触发 Torn 的岗位菜单
+      e.stopPropagation();
+      if (ocTipAnchor === el) { hideOcTip(); return; }
+      if (!text()) return;
+      showOcTip(el, text());
+      if (ocTipHideTimer) clearTimeout(ocTipHideTimer);
+      ocTipHideTimer = setTimeout(() => { if (ocTipAnchor === el) hideOcTip(); }, 4000);
+    });
+  }
+
   function applyCornerNumbers(card) {
     const notOpening = getSlotsContainer(card);
     if (!notOpening) return;
 
-    const titleEl  = card.querySelector('[class*="panelTitle_"]');
-    const crimeName= titleEl ? titleEl.textContent.trim() : "Unknown";
+    const titleEl   = card.querySelector('[class*="panelTitle_"]');
+    const crimeName = titleEl ? titleEl.textContent.trim() : "Unknown";
 
     notOpening.style.overflow = "visible";
 
@@ -1247,34 +1398,41 @@
       if (cs.position === "static") child.style.position = "relative";
       child.style.overflow = "visible";
 
-      const jobNameEl  = child.querySelector('[class*="title_"]');
-      const jobName    = jobNameEl ? jobNameEl.textContent.trim() : "Unknown";
-      const jobInfluence = Math.round(getInfluence(crimeName, jobName));
+      const jobNameEl = child.querySelector('[class*="title_"]');
+      const jobName   = jobNameEl ? jobNameEl.textContent.trim() : "Unknown";
 
-      child.querySelectorAll(".oc-corner-index").forEach((n) => n.remove());
+      // 复用角标节点：每秒删了重建会让移动端气泡丢锚点，也白白拆装 DOM
+      const badges = Array.from(child.children).filter((node) => node.classList?.contains("oc-corner-index"));
+      let badge = badges[0];
+      badges.slice(1).forEach((node) => node.remove());
 
-      const badge = document.createElement("div");
-      badge.className = "oc-corner-index";
-      // 不显示数字，只保留颜色圆点
+      if (!badge) {
+        badge = document.createElement("div");
+        badge.className = "oc-corner-index";
+        Object.assign(badge.style, {
+          position: "absolute", right: "-4px", bottom: "-4px", zIndex: "5",
+          width: "10px", height: "10px", lineHeight: "1",
+          borderRadius: "999px",
+          boxShadow: "0 0 0 2px rgba(0,0,0,0.35)", pointerEvents: "auto", userSelect: "none",
+        });
+        child.appendChild(badge);
+        bindOcTip(badge, { touch: true });
+      }
 
       const cprStatus = checkCPRRangeStatus(card, crimeName, jobName);
       let bgColor = COLORS.CPR.default;
-      if (cprStatus === "yellow") bgColor = COLORS.CPR.yellow;
+      if (cprStatus === "yellow")     bgColor = COLORS.CPR.yellow;
       else if (cprStatus === "green") bgColor = COLORS.CPR.green;
       else if (cprStatus === "red")   bgColor = COLORS.CPR.red;
+      badge.style.background = bgColor;
 
-      Object.assign(badge.style, {
-        position: "absolute", right: "-4px", bottom: "-4px", zIndex: "5",
-        width: "10px", height: "10px", lineHeight: "1",
-        background: bgColor, borderRadius: "999px",
-        boxShadow: "0 0 0 2px rgba(0,0,0,0.35)", pointerEvents: "auto", userSelect: "none",
-      });
-
-      const statusInfo = getJobStatusInfo(card, crimeName, jobName);
-      if (statusInfo) badge.title = statusInfo;
-
-      child.appendChild(badge);
+      // 只用自定义气泡；顺手清掉旧版本可能留在节点上的 title
+      badge.dataset.ocTip = getJobStatusInfo(card, crimeName, jobName) || "";
+      if (badge.hasAttribute("title")) badge.removeAttribute("title");
     });
+
+    // 宿主被 React 换掉后气泡不会自己消失
+    if (ocTipAnchor && !ocTipAnchor.isConnected) hideOcTip();
   }
 
   function ensureOverlay(card) {
@@ -1599,6 +1757,7 @@
     waitingJoins.forEach((wj) => {
       const joinBtn   = wj.querySelector('[class*="joinButton_"]');
       if (!joinBtn) return;
+      // 原生 title 在移动端会长按卡住，统一改用自定义气泡
       joinBtn.removeAttribute("title");
 
       const jobNameEl = wj.querySelector('[class*="title_"]');
@@ -1612,8 +1771,8 @@
         getCPRRange(crimeName, jobName),
       );
 
-      const statusInfo = getJobStatusInfo(card, crimeName, jobName);
-      if (statusInfo) joinBtn.title = statusInfo;
+      joinBtn.dataset.ocTip = getJobStatusInfo(card, crimeName, jobName) || "";
+      bindOcTip(joinBtn, { touch: false });
 
       if (shouldDisable) {
         if (!joinBtn.dataset.ocForceDisabled) joinBtn.dataset.ocWasDisabled = String(joinBtn.disabled);
