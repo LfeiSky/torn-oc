@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         SH OC 官面板（大锅饭统计与新开建议）
 // @namespace    http://tampermonkey.net/
-// @version      0.5.4
-// @description  OC 官专用：统计大锅饭（7~8 级）OC 和人手，按三套安全余量和个人历史速度建议现在开几个，并给出原因文案
+// @version      0.7.0
+// @description  OC 官专用：统计大锅饭（7~8 级）OC 和人手，按三套安全余量和个人历史速度建议现在开几个，并给出原因文案；另附 30 天模拟（实验）对比
 // @author       mingMingMing
 // @match        https://www.torn.com/factions.php?step=your*
 // @grant        GM_setValue
@@ -64,6 +64,22 @@
       maxPerBatch: 2,
       // 同一时刻没人进的 OC（已刷出的加新开的）最多几个
       maxEmptyOcs: 2,
+      // 30 天模拟（实验）：模拟多少小时
+      simHorizonH: 720,
+      // 30 天模拟的开本规则：往后看多少小时内能进队的人（现在空着的 + 这段时间内执行完放出来的）
+      simSupplyW: 36,
+      // 30 天模拟的开本规则：能进队的人 − 所有空位 大于这个数就开（负数 = 人还没多出来就先留好位置）
+      simSupplyTheta: -8,
+      // 30 天模拟的开本规则：同时在场的大锅饭最多几个，0 = 不设上限（规则自己会停，模拟里最多开到 29 队左右）
+      simMaxOcs: 0,
+      // 30 天对比：每个选项模拟几次（越多越准，也越慢）
+      simTrials: 300,
+      // 30 天对比：至少比较"现在开 0 ~ 几个"（实际会比到规则建议的个数 + 6，最多 20）
+      simMaxNow: 8,
+      // 30 天预测（收益曲线、波峰波谷）：按规则开模拟几次
+      simForecastTrials: 100,
+      // 30 天对比：收益只比最多的那个少这么多（%）以内，就取开得少的（多开要花 Scope，差这么一点不值得）
+      simTolPct: 0.2,
     };
 
     // ---------- 小工具 ----------
@@ -277,6 +293,10 @@
             o.doneH = o.qe;
           }
         }
+        // 已经在里面、还没轮到开跑的人的空等（人·时）。没开始的招募队没有这段
+        const q = o.started ? innerQueue(o.qe, o.joined.length) : { people: 0, waitH: 0 };
+        o.innerPeople = q.people;
+        o.innerWait = q.waitH;
       }
 
       // 成员归类
@@ -357,6 +377,20 @@
       return out;
     }
 
+    // 已经在 OC 里、还没轮到开跑的人，还要空等多久（人·时）
+    // 筹备是一个人接一个人做 24 小时，qe 是现有成员筹备完的时间（满员的队就是完成时间）。
+    // 把它拆成「正在筹备的那个人还剩 tActive」+「后面 nWait 个人各 24 小时」，
+    // 后面这些人的等待分别是 tActive、tActive+24、…，加起来就是文档 4.5 的「进早了在排队」。
+    // 已经停转的队（qe <= 0）没有这一段：那里面的时间算停转，不算空转。
+    function innerQueue(qe, joined) {
+      if (!(qe > 0)) return { people: 0, waitH: 0 };
+      let nWait = Math.floor((qe - 0.001) / 24);
+      if (joined != null) nWait = Math.min(nWait, Math.max(0, joined - 1));
+      if (nWait <= 0) return { people: 0, waitH: 0 };
+      const tActive = qe - nWait * 24;
+      return { people: nWait, waitH: nWait * tActive + (24 * nWait * (nWait - 1)) / 2 };
+    }
+
     // ---------- 统计面板 ----------
     function computeStats(model) {
       const cfg = model.cfg;
@@ -405,6 +439,40 @@
       };
     }
 
+    // 未来几天：每天完成几个队、放出几个人、要进几个位置（只按人头算，不比较人·时）
+    // 完成时间：满员的队直接用 ready_at；没满员的按"每个空位都在截止前填上"，= 最后一个截止 + 24h；
+    // 还没人进的队按"现在就会被开"（4.1）估成 N 天后。有人拖着不补，这些日期就会整体后移。
+    function completionCalendar(model, days = 7) {
+      const now = model.now;
+      const d0 = new Date(now * 1000);
+      d0.setHours(0, 0, 0, 0);
+      const base = d0.getTime() / 1000;
+      const out = [];
+      for (let i = 0; i < days; i++) out.push({ date: base + i * DAY, teams: 0, people: 0, need: 0, list: [] });
+      const at = (t) => {
+        const i = Math.floor((t - base) / DAY);
+        return i >= 0 && i < days ? out[i] : null;
+      };
+      for (const o of model.ocs) {
+        let doneH = null;
+        if (o.full) doneH = o.doneH;
+        else if (o.started) {
+          const ds = deadlinesOf(o);
+          if (ds.length) doneH = Math.max(...ds) + 24;
+        } else doneH = o.N * 24;
+        if (doneH != null) {
+          const b = at(now + Math.max(doneH, 0) * H);
+          if (b) { b.teams += 1; b.people += o.N; b.list.push({ name: o.name, level: o.level, tag: o.tag, N: o.N }); }
+        }
+        const ds = o.started ? deadlinesOf(o) : Array.from({ length: o.N }, (_, i) => i * 24);
+        for (const d of ds) {
+          const b = at(now + Math.max(d, 0) * H);
+          if (b) b.need += 1;
+        }
+      }
+      return out;
+    }
+
     // ---------- 逐事件模拟 ----------
     // k > 0：再开 k 个；k < 0：假设已刷出没人进的少 |k| 个（用来判断是不是已经开多了）
     // delayOf(uid)：这个人从 OC 出来后多久进下一个（小时）
@@ -446,7 +514,12 @@
 
       const heap = new MinHeap((a, b) => a.t - b.t || a.seq - b.seq);
       let seq = 0;
-      const R = { k, openAt: k > 0 ? openAt : 0, wait: 0, stall: 0, stalls: [], cur: [], newJoins: 0, joinsBy: [0, 0, 0], noSlot: [], joins: [] };
+      // 已经在 OC 里、还没轮到开跑的人，这段空等已经定下了：开不开新的都不变，但它是空转的一部分
+      const innerList = model.ocs.filter((o) => o.innerWait > 0)
+        .map((o) => ({ name: o.name, level: o.level, tag: o.tag, people: o.innerPeople, waitH: o.innerWait }))
+        .sort((a, b) => b.waitH - a.waitH);
+      const innerTotal = innerList.reduce((s, x) => s + x.waitH, 0);
+      const R = { k, openAt: k > 0 ? openAt : 0, wait: innerTotal, innerWait: innerTotal, innerList, stall: 0, stalls: [], cur: [], newJoins: 0, joinsBy: [0, 0, 0], noSlot: [], joins: [] };
 
       const checkFull = (o) => {
         if (o.started && o.j === o.N && !o.done) {
@@ -589,13 +662,28 @@
       const u = model.ocs.filter((o) => !o.started).length;
       const rows = new Map();
       for (let k = -u; k <= 0; k++) rows.set(k, simulate(model, k, profile.delay, 0));
+      // 已经在 OC 里排队的那段是固定成本，开几个都一样。"差不多"和"明显更省"按百分比算时只看能改变的那部分，
+      // 不然队越多，固定那段越大，5% 的容差跟着变松，"已刷出的偏多"会悄悄不再提示。
+      // 例外：选"什么时候开"的 3% 容差按表格里显示的合计算——那是 OC 官实际在比较的数，见 4.8。
+      const fixed = rows.get(0).innerWait || 0;
+      const movable = (t) => Math.max(0, t - fixed);
       for (let k = 1; k <= cfg.maxNew; k++) {
         const byTau = checks.map((tau) => simulate(model, k, profile.delay, tau));
-        // 新开的 OC 一个人都没进（开得太晚，等于没开）的不算数，不然会和"不开"混在一起
-        const valid = byTau.map((x, i) => i).filter((i) => byTau[i].newJoins > 0);
+        // 新开的 OC 一直没人进（开得太晚，等于没开）的不算数，不然会和"不开"混在一起。
+        // "没人进"按往后 planHorizonH 小时看：那个时刻人已经都进现有队了的话，开出来就是张空卡，
+        // 要等到更晚才有人，等于把开的时间白白推迟，所以按"现在"处理（4.8）
+        const planH = Number(cfg.planHorizonH) || 36;
+        const firstNewJoin = (x) => {
+          let m = Infinity;
+          for (const j of x.joins) if (j.isNew) m = Math.min(m, j.joinAt);
+          return m;
+        };
+        const valid = byTau.map((x, i) => i).filter((i) => byTau[i].newJoins > 0 && firstNewJoin(byTau[i]) <= planH);
         let idx = 0;
         if (valid.length) {
           const minT = Math.min(...valid.map((i) => byTau[i].total));
+          // "差不多时取最早"：差不到 3% 就不值得等，直接现在开。百分比按表格里显示的合计算——
+          // 这是 OC 官实际在比较的那个数（已经在 OC 里排队的那段也算在里头，见 4.8）
           idx = valid.find((i) => byTau[i].total <= minT + Math.max(2, minT * 0.03));
         }
         const row = byTau[idx];
@@ -613,7 +701,7 @@
       }
       let best = 0;
       for (let k = 1; k <= cfg.maxNew; k++) if (r0(rows.get(k).total) < r0(rows.get(best).total)) best = k;
-      const tol = (t) => Math.max(3, t * 0.05);
+      const tol = (t) => Math.max(3, movable(t) * 0.05);
       // 已刷出没人进的是不是偏多：少几个明显更省
       let fewer = null;
       for (let k = -1; k >= -u; k--) {
@@ -814,6 +902,10 @@
       } else {
         T.push("现在没有空着的大锅饭人手。");
       }
+      if (r.innerList.length) {
+        const top = r.innerList.slice(0, 3).map((x) => `${lab(x.name, x.level, false, x.tag)}里 ${x.people} 人还要等 ${Math.max(1, r0(x.waitH))} 人·时`);
+        T.push(`已经在 OC 里、还没轮到开跑的人，合计还要空等约 ${r0(r.innerWait)} 人·时：${top.join("；")}${r.innerList.length > 3 ? `；另有 ${r.innerList.length - 3} 队` : ""}。这部分在你开新 OC 之前就定下了，开不开都一样。`);
+      }
       T.push("");
       if (stats.nextList.length) {
         T.push("接下来最快出来的队");
@@ -888,7 +980,323 @@
       return T.join("\n");
     }
 
-    return { DEFAULT_CFG, buildModel, buildChecks, decisionChecks, planText, computeStats, simulate, recommend, buildCopy, fmtClock, fmtDur, median };
+    // ---------- 30 天模拟（实验，文档第 16 节；和上面的建议分开，不影响它） ----------
+    // 收益 = 有效人·时：某个大锅饭某小时里有人在筹备记 1（一个队同一时刻只有 1 个人在筹备）。
+    // 人出来后多久进下一个：从日志按"执行时的本地钟点 ±1 小时"抽历史间隔，再乘个人快慢系数。
+    // 成员按插件顺序进队：停转的 → 还没人进的 → 已开始、按截止时间先后。
+    function simRng(seed) {
+      let a = seed >>> 0;
+      return () => {
+        a = (a + 0x6d2b79f5) >>> 0;
+        let t = a;
+        t = Math.imul(t ^ (t >>> 15), t | 1);
+        t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+        return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+      };
+    }
+    const simSeed = (a, b) => (Math.imul(a ^ 0x9e3779b9, 0x85ebca6b) ^ Math.imul(b + 0x632be5ab, 0xc2b2ae35)) >>> 0;
+
+    // 模拟要用的数据：本子人数比例、按钟点的回归间隔、个人快慢、现在空着的人还要多久回来
+    function buildSimEnv(raw, model) {
+      const cfg = model.cfg;
+      const now = model.now;
+      const localHour = (sec) => { const d = new Date(sec * 1000); return d.getHours() + d.getMinutes() / 60; };
+      const counts = model.sizeMix.counts;
+      let tot = Object.values(counts).reduce((a, b) => a + b, 0);
+      const mixSrc = tot ? counts : { 4: 1, 5: 2, 6: 3 };
+      tot = Object.values(mixSrc).reduce((a, b) => a + b, 0);
+      const sizeList = Object.entries(mixSrc).map(([n, c]) => ({ n: Number(n), p: c / tot })).sort((a, b) => a.n - b.n);
+      const eN = sizeList.reduce((s, x) => s + x.n * x.p, 0);
+
+      const hist = new Map();
+      const add = (uid, r) => { if (!hist.has(uid)) hist.set(uid, []); hist.get(uid).push(r); };
+      for (const c of raw.completed || []) for (const s of c.slots || []) if (s.user && s.user.id != null) add(s.user.id, { j: s.user.joined_at || 0, e: c.executed_at || null, d: c.difficulty });
+      for (const c of [...(raw.recruiting || []), ...(raw.planning || [])]) for (const s of c.slots || []) if (s.user && s.user.id != null) add(s.user.id, { j: s.user.joined_at || 0, e: null, d: c.difficulty });
+      const hourPool = Array.from({ length: 24 }, () => []);
+      const allGaps = [];
+      const userRaw = new Map();
+      for (const [uid, arr] of hist) {
+        arr.sort((a, b) => a.j - b.j);
+        for (let i = 1; i < arr.length; i++) {
+          const p = arr[i - 1], n = arr[i];
+          if (!p.e || n.j < p.e || !isBig(n.d)) continue;
+          const g = (n.j - p.e) / H;
+          if (g > 168) continue;
+          const h = Math.floor(localHour(p.e));
+          hourPool[h].push(g);
+          allGaps.push(g);
+          if (!userRaw.has(uid)) userRaw.set(uid, []);
+          userRaw.get(uid).push({ g, h });
+        }
+      }
+      if (!allGaps.length) allGaps.push(Number(cfg.buffers[1]) || 3);
+      const hourPoolNb = hourPool.map((_, h) => [...hourPool[(h + 23) % 24], ...hourPool[h], ...hourPool[(h + 1) % 24]]);
+      const hourMed = hourPoolNb.map((p) => median(p.length ? p : allGaps));
+      const userFactor = new Map();
+      for (const [uid, arr] of userRaw) {
+        const lr = arr.map((x) => Math.log((x.g + 0.25) / (hourMed[x.h] + 0.25)));
+        const w = arr.length / (arr.length + 3);
+        userFactor.set(uid, Math.exp((w * lr.reduce((a, b) => a + b, 0)) / arr.length));
+      }
+      const freeInit = model.free.map((f) => {
+        const s = f.freeSinceH == null ? 2 : f.freeSinceH;
+        return { id: f.id, cond: allGaps.filter((g) => g > s).map((g) => g - s) };
+      });
+      // 还没人进的队 7 天后过期：需要创建时间（只有现在的 OC 有）
+      const createdAt = new Map();
+      for (const c of [...(raw.recruiting || []), ...(raw.planning || [])]) if (c.created_at) createdAt.set(c.id, c.created_at);
+      const s0 = Number(cfg.sleepStart), s1 = Number(cfg.sleepEnd);
+      const sleeps = Number.isFinite(s0) && Number.isFinite(s1) && s0 !== s1;
+      // 模拟里每个事件都要看钟点，不每次新建 Date：从现在的钟点往后推（不考虑夏令时）
+      const h0 = localHour(now);
+      const hourAt = (t) => (((h0 + t) % 24) + 24) % 24;
+      const awakeAt = (t) => {
+        if (!sleeps) return true;
+        const h = hourAt(t);
+        return !(s0 < s1 ? h >= s0 && h < s1 : h >= s0 || h < s1);
+      };
+      const d0 = new Date(now * 1000);
+      const firstTick = (60 - d0.getMinutes()) / 60 - d0.getSeconds() / 3600;
+      return {
+        model, now, T: Number(cfg.simHorizonH) || 720, sizeList, eN, allGaps, hourPoolNb, userFactor, freeInit,
+        createdAt, awakeAt, hourAt, localHour, firstTick, samples: allGaps.length,
+      };
+    }
+
+    // 规则（供需）：未来 W 小时能进队的人（现在空着的 + W 内执行完放出来的）减去所有空位，大于 θ 就开 1 个，
+    // 开完再看一次；simMaxOcs > 0 时同时在场最多这么多个，0 = 不设。st 是现在的局面。
+    const simCap = (cfg) => (Number(cfg.simMaxOcs) > 0 ? Number(cfg.simMaxOcs) : Infinity);
+    function simSupplyWant(st, cfg) {
+      const theta = Number.isFinite(Number(cfg.simSupplyTheta)) ? Number(cfg.simSupplyTheta) : -8;
+      return st.alive < simCap(cfg) && st.people - st.slots > theta;
+    }
+
+    // 现在照规则该开几个（开出来几人本是随机的，按平均人数估）
+    function simAdvice(env) {
+      const model = env.model, cfg = model.cfg;
+      const W = Number(cfg.simSupplyW) || 36;
+      const theta = Number.isFinite(Number(cfg.simSupplyTheta)) ? Number(cfg.simSupplyTheta) : -8;
+      const maxOcs = simCap(cfg);
+      let release = 0, slots = 0;
+      for (const o of model.ocs) {
+        if (o.full) { if (o.doneH != null && o.doneH <= W) release += o.N; continue; }
+        slots += o.N - o.joined.length;
+      }
+      const free = model.free.length;
+      const people = free + release;
+      const gap = people - slots;
+      let n = 0, s = slots;
+      const hasPool = model.free.length + model.inBigCount > 0;
+      while (hasPool && model.ocs.length + n < maxOcs && people - s > theta) { n += 1; s += env.eN; }
+      return { W, theta, maxOcs, free, release, slots, people, gap, n, alive: model.ocs.length, eN: env.eN, capped: model.ocs.length + n >= maxOcs && people - s > theta };
+    }
+
+    // 一次 30 天模拟。opts.nowOpen：现在先开几个；opts.holdUntil：这之前不再开（你不看面板）；之后按规则开
+    function simTrial(env, trial, opts = {}) {
+      const cfg = env.model.cfg, T = env.T;
+      const W = Number(cfg.simSupplyW) || 36;
+      const pr = new Map();
+      const R = (uid) => { if (!pr.has(uid)) pr.set(uid, simRng(simSeed(trial * 7919 + 17, uid))); return pr.get(uid)(); };
+      const sizeR = simRng(simSeed(trial * 104729 + 3, 99991));
+      const delayAt = (uid, tExit) => {
+        const h = Math.floor(env.hourAt(tExit)) % 24;
+        const p = env.hourPoolNb[h].length >= 20 ? env.hourPoolNb[h] : env.allGaps;
+        return Math.min(168, p[Math.floor(R(uid) * p.length)] * (env.userFactor.get(uid) || 1));
+      };
+      let ocs = [];
+      let eff = 0, stall = 0, opens = 0, seq = 0;
+      // opts.series：按小时记 { eff 有人在筹备的队数, alive 在场队数, rel 放出人数, opens 新开个数 }，用来画预测
+      const S = opts.series || null;
+      const hIdx = (t) => Math.max(0, Math.min(T - 1, Math.floor(t)));
+      const addEff = (a, b) => {
+        a = Math.max(0, a); b = Math.min(T, b);
+        if (b <= a) return;
+        eff += b - a;
+        if (S) for (let h = Math.floor(a); h < b; h++) S.eff[h] += Math.min(b, h + 1) - Math.max(a, h);
+      };
+      const heap = new MinHeap((a, b) => a.t - b.t || a.seq - b.seq);
+      const push = (ev) => { ev.seq = seq++; heap.push(ev); };
+      for (const o of env.model.ocs) {
+        const c = env.createdAt.get(o.id);
+        const x = { N: o.N, j: o.joined.length, mem: o.joined.slice(), started: o.started, qe: o.full ? o.doneH : o.qe, full: o.full, done: false, born: c ? (c - env.now) / H : 0 };
+        ocs.push(x);
+        if (x.started && x.qe > 0 && !o.blocked) addEff(0, x.qe);
+        if (x.full) push({ t: Math.max(0, x.qe), k: "exec", o: x });
+      }
+      let transit = 0;
+      for (const f of env.freeInit) {
+        const d = f.cond.length >= 8 ? f.cond[Math.floor(R(f.id) * f.cond.length)] : 24 * -Math.log(1 - R(f.id) * 0.999);
+        push({ t: Math.max(0, d), k: "arr", uid: f.id });
+        transit++;
+      }
+      for (let t = env.firstTick, i = 0; t < T; t += 1, i++) push({ t, k: "tick", i });
+      if (opts.holdUntil) push({ t: opts.holdUntil, k: "tick" });
+      let alive = ocs.length;
+      const waiting = [];
+      const openOne = (t) => {
+        let u = sizeR(), n = env.sizeList[env.sizeList.length - 1].n;
+        for (const s of env.sizeList) { if (u < s.p) { n = s.n; break; } u -= s.p; }
+        ocs.push({ N: n, j: 0, mem: [], started: false, qe: null, full: false, done: false, born: t });
+        alive++; opens++;
+        if (S) S.opens[hIdx(t)] += 1;
+      };
+      const pick = (a) => {
+        let best = null, bp = 9, bk = 0;
+        for (const o of ocs) {
+          if (o.done || o.full) continue;
+          let p, k;
+          if (!o.started) { p = 1; k = 0; } else { p = o.qe < a ? 0 : 2; k = o.qe; }
+          if (p < bp || (p === bp && k < bk)) { best = o; bp = p; bk = k; }
+        }
+        return best;
+      };
+      const join = (o, a, uid) => {
+        if (!o.started) { o.started = true; o.j = 1; o.qe = a + 24; addEff(a, a + 24); }
+        else if (a > o.qe) { if (o.qe < T) stall += o.j * (Math.min(a, T) - Math.max(0, o.qe)); o.qe = a + 24; o.j++; addEff(a, a + 24); }
+        else { addEff(o.qe, o.qe + 24); o.qe += 24; o.j++; }
+        o.mem.push(uid);
+        if (o.j === o.N) { o.full = true; push({ t: o.qe, k: "exec", o }); }
+      };
+      const state = (t) => {
+        let rel = 0, slots = 0;
+        for (const o of ocs) {
+          if (o.done) continue;
+          if (o.full) { if (o.qe <= t + W) rel += o.mem.length; continue; }
+          slots += o.N - o.j;
+        }
+        return { people: waiting.length + transit + rel, slots, alive };
+      };
+      const officer = (t) => {
+        if (!env.awakeAt(t)) return;
+        if (opts.holdUntil && t < opts.holdUntil - 1e-9) return;
+        for (let g = 0; g < 12 && simSupplyWant(state(t), cfg); g++) openOne(t);
+        while (waiting.length) {
+          const o = pick(t);
+          if (!o) break;
+          join(o, t, waiting.shift());
+        }
+      };
+      for (let i = 0; i < (opts.nowOpen || 0); i++) openOne(0);
+      if (!opts.holdUntil) officer(0);
+      while (heap.size) {
+        const ev = heap.pop();
+        const t = ev.t;
+        if (t > T) break;
+        if (ev.k === "tick") {
+          for (const o of ocs) if (!o.done && !o.started && t - o.born >= 168) { o.done = true; alive--; }
+          ocs = ocs.filter((o) => !o.done);
+          officer(t);
+          if (S && ev.i != null && ev.i < T) S.alive[ev.i] = alive;
+        } else if (ev.k === "exec") {
+          ev.o.done = true; alive--;
+          if (S) S.rel[hIdx(t)] += ev.o.mem.length;
+          for (const uid of ev.o.mem) { push({ t: t + delayAt(uid, t), k: "arr", uid }); transit++; }
+          officer(t);
+        } else {
+          transit--;
+          officer(t);
+          const o = pick(t);
+          if (o) join(o, t, ev.uid);
+          else { waiting.push(ev.uid); officer(t); }
+        }
+      }
+      for (const o of ocs) if (!o.done && o.started && !o.full && o.qe < T) stall += o.j * (T - Math.max(0, o.qe));
+      return { eff, stall, opens };
+    }
+
+    // 按规则开（现在就照规则开）的 30 天预测：跑 [from, to) 这些次，每次返回按小时的序列
+    function simForecast(env, from, to) {
+      const T = env.T, out = [];
+      for (let i = from; i < to; i++) {
+        const S = { eff: new Float32Array(T), alive: new Float32Array(T), rel: new Float32Array(T), opens: new Float32Array(T) };
+        const r = simTrial(env, 8000 + i, { series: S });
+        S.total = r.eff; S.stall = r.stall; S.nOpens = r.opens;
+        out.push(S);
+      }
+      return out;
+    }
+
+    // 预测汇总：总收益和分位、按小时平均曲线、按本地日期的每天统计、未来 7 天的放人波峰和在筹备低谷
+    function simForecastSummary(env, list) {
+      const T = env.T, n = list.length;
+      const q = (arr, p) => { const s = [...arr].sort((a, b) => a - b); return s[Math.min(s.length - 1, Math.floor(p * (s.length - 1)))]; };
+      const mean = (arr) => arr.reduce((a, b) => a + b, 0) / arr.length;
+      const totals = list.map((s) => s.total);
+      const effMean = new Float64Array(T), effLo = new Float64Array(T), effHi = new Float64Array(T);
+      const alive = new Float64Array(T), rel = new Float64Array(T), opens = new Float64Array(T);
+      const col = new Float64Array(n);
+      for (let h = 0; h < T; h++) {
+        for (let k = 0; k < n; k++) { col[k] = list[k].eff[h]; alive[h] += list[k].alive[h] / n; rel[h] += list[k].rel[h] / n; opens[h] += list[k].opens[h] / n; }
+        effMean[h] = mean(col); effLo[h] = q(col, 0.1); effHi[h] = q(col, 0.9);
+      }
+      const clock = (h) => fmtClock(env.now + h * H);
+      const days = [];
+      for (let h = 0; h < T; h++) {
+        const date = clock(h).slice(0, 5);
+        let d = days[days.length - 1];
+        if (!d || d.date !== date) { d = { date, from: h, hours: 0, eff: 0, minEff: Infinity, minAt: h, maxEff: -Infinity, rel: 0, opens: 0, peak: 0, peakAt: h }; days.push(d); }
+        d.hours += 1; d.eff += effMean[h]; d.rel += rel[h]; d.opens += opens[h];
+        if (effMean[h] < d.minEff) { d.minEff = effMean[h]; d.minAt = h; }
+        if (effMean[h] > d.maxEff) d.maxEff = effMean[h];
+        const w3 = rel[h] + (h + 1 < T ? rel[h + 1] : 0) + (h + 2 < T ? rel[h + 2] : 0);
+        if (w3 > d.peak) { d.peak = w3; d.peakAt = h; }
+      }
+      for (const d of days) d.avgEff = d.eff / d.hours;
+      // 未来 7 天放人最多的 3 小时窗口（不重叠，取前 3），和在筹备队数最低的几个时刻（相隔至少 12 小时）
+      const H7 = Math.min(T, 168);
+      const wins = [];
+      for (let h = 0; h + 3 <= H7; h++) wins.push({ h, n: rel[h] + rel[h + 1] + rel[h + 2] });
+      wins.sort((a, b) => b.n - a.n);
+      const peaks = [];
+      for (const w of wins) { if (peaks.length >= 3 || w.n < 1) break; if (peaks.every((p) => Math.abs(p.h - w.h) >= 3)) peaks.push(w); }
+      // 窗口从第一个真有人放出来的小时算起，文案里的"几点起"才对得上
+      for (const p of peaks) { let s = p.h; while (s < p.h + 2 && rel[s] < 0.3) s++; p.h = s; }
+      const lows = [];
+      const byLow = Array.from({ length: H7 }, (_, h) => h).sort((a, b) => effMean[a] - effMean[b]);
+      for (const h of byLow) { if (lows.length >= 3) break; if (lows.every((x) => Math.abs(x.h - h) >= 12)) lows.push({ h, eff: effMean[h], alive: alive[h] }); }
+      return {
+        n, T, total: { mean: mean(totals), p10: q(totals, 0.1), p90: q(totals, 0.9) },
+        stall: mean(list.map((s) => s.stall)), opensTotal: mean(list.map((s) => s.nOpens)),
+        effMean, effLo, effHi, alive, rel, opensPerHour: opens, days,
+        peaks: peaks.sort((a, b) => a.h - b.h), lows: lows.sort((a, b) => a.h - b.h),
+      };
+    }
+
+    // 现在开 0~maxNow 个、之后 holdH 小时不看面板，再之后按规则：每个选项用同一组随机数跑 [from, to) 这些次
+    function simRollout(env, holdH, maxNow, from, to) {
+      const out = [];
+      for (let a = 0; a <= maxNow; a++) {
+        const effs = [];
+        for (let i = from; i < to; i++) effs.push(simTrial(env, 5000 + i, { nowOpen: a, holdUntil: holdH }).eff);
+        out.push(effs);
+      }
+      return out;
+    }
+
+    // 汇总：每个选项和最好的那个的配对差（均值、标准误）。
+    // 推荐 = 和最好的差在"2 个标准误"或"最好值的 tolPct%"以内（取大的）、开得最少的那个
+    function simSummary(effsByAction, tolPct) {
+      const mean = (a) => a.reduce((x, y) => x + y, 0) / a.length;
+      const m = effsByAction.map(mean);
+      let best = 0;
+      for (let i = 1; i < m.length; i++) if (m[i] > m[best] + 1e-9) best = i;
+      const rows = effsByAction.map((effs, i) => {
+        const d = effs.map((x, k) => x - effsByAction[best][k]);
+        const md = mean(d);
+        const se = d.length > 1 ? Math.sqrt(d.reduce((s, x) => s + (x - md) ** 2, 0) / (d.length - 1) / d.length) : 0;
+        return { n: i, mean: m[i], diff: md, se };
+      });
+      const tolAbs = Math.max(0, Number(tolPct) || 0) / 100 * m[best];
+      const rec = rows.find((r) => r.diff >= -Math.max(2 * r.se, tolAbs) - 1e-9).n;
+      // 最多的那个正好是比较范围的最后一个：再往上可能还更多
+      const atEdge = best === effsByAction.length - 1 && rows.length > 1 && rows[rows.length - 2].diff < -1;
+      return { rows, best, rec, tolAbs, atEdge, trials: effsByAction[0].length };
+    }
+
+    return {
+      DEFAULT_CFG, buildModel, buildChecks, decisionChecks, planText, computeStats, completionCalendar, simulate, recommend, buildCopy, innerQueue, fmtClock, fmtDur, median,
+      buildSimEnv, simAdvice, simTrial, simRollout, simSummary, simForecast, simForecastSummary,
+    };
   })();
 
   // Node 里只导出核心，方便测试（Tampermonkey 里有 GM_xmlhttpRequest，不会走到这里）
@@ -917,6 +1325,8 @@
       profileKey: GM_getValue(PROFILE_STORE, "hist") || "hist",
       // OC 官选了"暂时不开"之后，到这个时间（秒）前不再推荐现在要开的，只显示下一次要关注的时间
       skipUntil: Number(GM_getValue(SKIP_STORE, 0)) || 0,
+      // 30 天对比（点按钮才算）：{ forFetch, running, done, total, holds: [{ label, holdH, effs }], error }
+      sim: null,
     };
     const skipActive = () => state.skipUntil > Date.now() / 1000;
 
@@ -1000,6 +1410,8 @@
         catch (e) { state.warn = `拉不到已完成的 OC 记录（${e.message}），谁能做大锅饭只能靠手动名单和手填总人数。`; }
         state.raw = { recruiting, planning, completed, members };
         state.fetchedAt = Date.now();
+        // 数据换了，旧的 30 天对比作废
+        state.sim = null;
       } catch (e) {
         state.error = e.message;
       }
@@ -1014,7 +1426,8 @@
       const model = core.buildModel(Object.assign({ now: Date.now() / 1000 }, state.raw), cfg);
       const stats = core.computeStats(model);
       const recs = core.recommend(model);
-      return { cfg, model, stats, recs };
+      const calendar = core.completionCalendar(model, 7);
+      return { cfg, model, stats, recs, calendar };
     }
 
     // ---------- 样式 ----------
@@ -1073,7 +1486,7 @@
       const hasKey = !!GM_getValue(KEY_STORE, "");
       const upd = state.fetchedAt ? core.fmtClock(state.fetchedAt / 1000).slice(6) : "--:--";
       let html = `<div class="sho-head">
-        <span class="sho-title">OC 官面板 · 大锅饭</span> <span class="sho-muted">v0.5.4</span>
+        <span class="sho-title">OC 官面板 · 大锅饭</span> <span class="sho-muted">v0.7.0</span>
         <span class="sho-sub">${state.loading ? "加载中..." : state.activated ? `数据更新于 ${esc(upd)}` : hasKey ? '不会自动拉数据，点"加载数据"才请求 Torn API' : ""}</span>
         <span class="sho-sp"></span>
         ${hasKey ? (state.activated ? `<button data-act="refresh">刷新</button>` : `<button class="sho-pri" data-act="refresh">加载数据</button>`) : ""}
@@ -1086,7 +1499,7 @@
         if (state.error) html += `<div class="sho-sec sho-err">出错了：${esc(state.error)}</div>`;
         if (state.warn) html += `<div class="sho-sec sho-warn">${esc(state.warn)}</div>`;
         const C = compute();
-        if (C) html += renderRecs(C) + renderStats(C) + renderPeople(C);
+        if (C) html += renderRecs(C) + renderSim(C) + renderStats(C) + renderPeople(C) + renderCalendar(C);
         html += `<div class="sho-muted">数据来自 Torn API，只在点"加载数据"或"刷新"时拉取，key 只保存在本地浏览器。模型和规则见 OC新开推荐方案.md。</div>`;
         html += `</div>`;
       }
@@ -1112,6 +1525,13 @@
           <input type="number" min="0" max="23" id="sho-s1" value="${cfg.sleepEnd}" style="width:45px"> 点睡觉；醒着大约每
           <input type="number" min="0.5" step="0.5" id="sho-ev" value="${cfg.checkEvery}" style="width:50px"> 小时看一次
           <span class="sho-muted">（睡觉开始和结束填一样的数，表示不睡、随时能操作）</span>
+        </div>
+        <div class="sho-row">30 天模拟（实验）：往后看 <input type="number" min="1" step="1" id="sho-sw" value="${cfg.simSupplyW}" style="width:50px"> 小时内能进队的人，
+          比空位多出 <input type="number" step="1" id="sho-st" value="${cfg.simSupplyTheta}" style="width:50px"> 以上就开，
+          最多 <input type="number" min="0" id="sho-sm" value="${cfg.simMaxOcs}" style="width:45px"> 队（0 = 不设）；对比时每个选项模拟
+          <input type="number" min="20" step="10" id="sho-sn" value="${cfg.simTrials}" style="width:60px"> 次；收益差
+          <input type="number" min="0" step="0.1" id="sho-tol" value="${cfg.simTolPct}" style="width:50px">% 以内取开得少的
+          <span class="sho-muted">（默认 36 / −8 / 0 / 300 / 0.2，是用 12-02 的真实数据调出来的；设不设上限收益一样，规则自己会停）</span>
         </div>
         <div class="sho-row">算作大锅饭的人（名字或 id，逗号分隔）：<input id="sho-add" value="${esc((cfg.manualAdd || []).join(", "))}" style="flex:1;min-width:200px"></div>
         <div class="sho-row">不算大锅饭的人：<input id="sho-rm" value="${esc((cfg.manualRemove || []).join(", "))}" style="flex:1;min-width:200px"></div>
@@ -1183,6 +1603,241 @@
       return html;
     }
 
+    // 30 天模拟（实验）：规则给的"现在开几个"，以及点按钮才算的 30 天对比
+    function simHolds(cfg, now) {
+      const step = Math.max(0.5, Number(cfg.checkEvery) || 2);
+      const out = [{ label: `${step} 小时（下次看面板）`, holdH: step }];
+      const s0 = Number(cfg.sleepStart), s1 = Number(cfg.sleepEnd);
+      if (Number.isFinite(s0) && Number.isFinite(s1) && s0 !== s1) {
+        const d = new Date(now * 1000);
+        const h = d.getHours() + d.getMinutes() / 60;
+        const untilWake = ((s1 - h + 24) % 24) || 24;
+        if (untilWake > step + 0.5) out.push({ label: `${Math.round(untilWake * 10) / 10} 小时（到明早 ${s1} 点，今天不再看）`, holdH: untilWake });
+      }
+      return out;
+    }
+
+    const simMaxNowOf = (cfg, adv) => Math.max(1, Math.min(20, Math.max(Math.round(Number(cfg.simMaxNow) || 8), adv.n + 6)));
+
+    function runSim() {
+      if (!state.raw || (state.sim && state.sim.running)) return;
+      const cfg = getCfg();
+      const model = core.buildModel(Object.assign({ now: Date.now() / 1000 }, state.raw), cfg);
+      if (!model.logAvailable) { state.sim = { error: "没有已完成 OC 的记录，没法估人出来后多久进下一个，30 天模拟算不了。" }; render(); return; }
+      const env = core.buildSimEnv(state.raw, model);
+      const trials = Math.max(20, Math.round(Number(cfg.simTrials) || 300));
+      // 比较到"规则建议的个数 + 6"，至少到 simMaxNow，最多 20，不让对比表把真正最好的选项截掉
+      const adv = core.simAdvice(env);
+      const maxNow = simMaxNowOf(cfg, adv);
+      const holds = simHolds(cfg, model.now).map((h) => Object.assign(h, { effs: Array.from({ length: maxNow + 1 }, () => []), summary: null }));
+      const fTrials = Math.max(20, Math.round(Number(cfg.simForecastTrials) || 100));
+      // 进度按"模拟了几个 30 天"算：对比每次要跑 maxNow+1 个选项，预测每次 1 个
+      const sim = {
+        forFetch: state.fetchedAt, at: model.now, running: true, done: 0,
+        total: holds.length * trials * (maxNow + 1) + fTrials, trials, maxNow, holds,
+        fTrials, fList: [], forecast: null, theory: core.computeStats(model).capacity.theoretical || null,
+      };
+      state.sim = sim;
+      render();
+      let hi = 0, from = 0;
+      // 一次算 10 次就让出浏览器，页面不会卡死；进度只改一行字，不整块重画
+      const t0 = Date.now();
+      const step = () => {
+        if (state.sim !== sim) return;
+        sim.elapsed = (Date.now() - t0) / 1000;
+        try {
+          if (hi < sim.holds.length) {
+            const h = sim.holds[hi];
+            const to = Math.min(trials, from + 10);
+            const part = core.simRollout(env, h.holdH, maxNow, from, to);
+            part.forEach((arr, a) => { for (const x of arr) h.effs[a].push(x); });
+            sim.done += (to - from) * (maxNow + 1);
+            from = to;
+            if (from >= trials) { h.summary = core.simSummary(h.effs, cfg.simTolPct); h.effs = null; hi += 1; from = 0; }
+          } else {
+            // 最后一段：按规则开的 30 天预测，画收益曲线和波峰波谷
+            const to = Math.min(fTrials, from + 20);
+            for (const s of core.simForecast(env, from, to)) sim.fList.push(s);
+            sim.done += to - from;
+            from = to;
+            if (from >= fTrials) { sim.forecast = core.simForecastSummary(env, sim.fList); sim.fList = null; hi += 1; }
+          }
+        } catch (e) {
+          sim.running = false; sim.error = "模拟出错：" + e.message; render(); return;
+        }
+        if (hi > sim.holds.length) { sim.running = false; sim.elapsed = (Date.now() - t0) / 1000; render(); return; }
+        const p = panel.querySelector("#sho-sim-prog");
+        if (p) p.textContent = `计算中 ${Math.round((sim.done / sim.total) * 100)}%`;
+        setTimeout(step, 0);
+      };
+      setTimeout(step, 0);
+    }
+
+    // 按规则开的 30 天预测：收益、曲线（在筹备队数、在场队数、放人）、每天的波峰波谷
+    function renderForecast(sim, model) {
+      const F = sim.forecast, T = F.T;
+      const clk = (h) => core.fmtClock(sim.at + h * 3600);
+      const hm = (h) => clk(h).slice(6);
+      const md = (h) => clk(h).slice(0, 5);
+      const cfg = model.cfg;
+      const s0 = Number(cfg.sleepStart), s1 = Number(cfg.sleepEnd);
+      const sleeps = Number.isFinite(s0) && Number.isFinite(s1) && s0 !== s1;
+      const hourOf = (h) => { const d = new Date((sim.at + h * 3600) * 1000); return d.getHours() + d.getMinutes() / 60; };
+      const asleep = (h) => { if (!sleeps) return false; const x = hourOf(h); return s0 < s1 ? x >= s0 && x < s1 : x >= s0 || x < s1; };
+      const avg = F.total.mean / T;
+      let html = `<div class="sho-sec-t" style="margin-top:8px">按规则开的 30 天预测 <span class="sho-muted">（${F.n} 次模拟的平均；现在照规则开、之后每次刷新都照规则开）</span></div>
+        <div>30 天预计 <b>${r0(F.total.mean)}</b> 有效人·时（10% 的情况低于 ${r0(F.total.p10)}，10% 高于 ${r0(F.total.p90)}），
+          平均每小时 <b>${avg.toFixed(1)}</b> 个队在筹备${sim.theory ? `，理论上限约 ${r0(sim.theory)} 队` : ""}；
+          停转约 ${r0(F.stall)} 人·时；30 天大约开 ${r0(F.opensTotal)} 本（约 ${r0(F.opensTotal * 4)} Scope）。</div>`;
+      // 未来 7 天的波峰、低谷
+      const pk = F.peaks.map((p) => `${md(p.h)} ${hm(p.h)} 起 3 小时约放 ${r0(p.n)} 人${asleep(p.h + 1) ? "（你在睡觉）" : ""}`);
+      const lw = F.lows.map((x) => `${md(x.h)} ${hm(x.h)} 前后约 ${x.eff.toFixed(1)} 队在筹备（在场 ${x.alive.toFixed(1)} 队）`);
+      if (pk.length) html += `<div class="sho-warn">放人波峰（未来 7 天）：${esc(pk.join("；"))}</div>`;
+      if (lw.length) html += `<div class="sho-neg">在筹备低谷（未来 7 天）：${esc(lw.join("；"))}</div>`;
+
+      // 曲线：横轴 30 天（每小时 1 像素），上面是在筹备队数（绿线，阴影是 10%~90% 范围）和在场队数（蓝线），下面是每 3 小时放出人数（橙色柱）
+      const X0 = 34, Y0 = 8, PH = 130, BAR = 36, W = X0 + T + 6, HT = Y0 + PH + 8 + BAR + 18;
+      let yMax = 4;
+      for (let h = 0; h < T; h++) yMax = Math.max(yMax, F.effHi[h], F.alive[h]);
+      if (sim.theory) yMax = Math.max(yMax, sim.theory);
+      yMax = Math.ceil((yMax + 1) / 5) * 5;
+      const y = (v) => (Y0 + PH - (v / yMax) * PH).toFixed(1);
+      const x = (h) => X0 + h;
+      let svg = `<svg viewBox="0 0 ${W} ${HT}" width="${W}" height="${HT}" style="display:block;font-size:9px">`;
+      // 睡觉时段
+      for (let h = 0; h < T;) {
+        if (!asleep(h + 0.5)) { h++; continue; }
+        let e = h; while (e < T && asleep(e + 0.5)) e++;
+        svg += `<rect x="${x(h)}" y="${Y0}" width="${e - h}" height="${PH + 8 + BAR}" fill="#ffffff" fill-opacity="0.06"/>`;
+        h = e;
+      }
+      // 纵轴刻度
+      for (const v of [0, yMax / 2, yMax]) svg += `<line x1="${X0}" x2="${X0 + T}" y1="${y(v)}" y2="${y(v)}" stroke="#555" stroke-width="0.5"/><text x="${X0 - 4}" y="${Number(y(v)) + 3}" text-anchor="end" fill="#aaa">${v}</text>`;
+      if (sim.theory) svg += `<line x1="${X0}" x2="${X0 + T}" y1="${y(sim.theory)}" y2="${y(sim.theory)}" stroke="#ff6b6b" stroke-width="0.8" stroke-dasharray="4 3"/>`;
+      // 日期（本地 0 点）
+      for (let h = 1; h < T; h++) {
+        if (Math.floor(hourOf(h)) === 0 && Math.floor(hourOf(h - 1)) === 23) {
+          svg += `<line x1="${x(h)}" x2="${x(h)}" y1="${Y0}" y2="${Y0 + PH + 8 + BAR}" stroke="#444" stroke-width="0.5"/>`;
+          if (md(h).slice(3) % 3 === 0 || h < 24) svg += `<text x="${x(h) + 2}" y="${HT - 4}" fill="#aaa">${md(h)}</text>`;
+        }
+      }
+      // 10%~90% 阴影、平均在筹备、平均在场
+      let band = "";
+      for (let h = 0; h < T; h++) band += `${x(h) + 0.5},${y(F.effHi[h])} `;
+      for (let h = T - 1; h >= 0; h--) band += `${x(h) + 0.5},${y(F.effLo[h])} `;
+      svg += `<polygon points="${band}" fill="#7bd389" fill-opacity="0.2" stroke="none"/>`;
+      const line = (arr, color, dash) => `<polyline fill="none" stroke="${color}" stroke-width="1.2"${dash ? ` stroke-dasharray="${dash}"` : ""} points="${Array.from(arr, (v, h) => `${x(h) + 0.5},${y(v)}`).join(" ")}"/>`;
+      svg += line(F.alive, "#6ab0ff", "3 2") + line(F.effMean, "#7bd389");
+      // 每 3 小时放出人数
+      let relMax = 1;
+      const rel3 = [];
+      for (let h = 0; h < T; h += 3) { const v = F.rel[h] + (F.rel[h + 1] || 0) + (F.rel[h + 2] || 0); rel3.push(v); relMax = Math.max(relMax, v); }
+      const by = Y0 + PH + 8;
+      rel3.forEach((v, i) => { const bh = (v / relMax) * BAR; if (bh > 0.3) svg += `<rect x="${x(i * 3)}" y="${(by + BAR - bh).toFixed(1)}" width="2.6" height="${bh.toFixed(1)}" fill="#f0a020"/>`; });
+      svg += `<text x="${X0 - 4}" y="${by + 8}" text-anchor="end" fill="#aaa">${r0(relMax)}人</text>`;
+      svg += `</svg>`;
+      html += `<div class="sho-scroll" style="margin-top:4px">${svg}</div>
+        <div class="sho-muted">绿线：平均有几个队有人在筹备（= 每小时的有效人·时，收益），绿色阴影是 10%~90% 的范围；蓝虚线：在场队数（含缺人和没人进的）；${sim.theory ? "红虚线：理论上限；" : ""}橙色柱：每 3 小时放出多少人；灰底：你睡觉的时段。越往后越不确定，波峰会被抹平。</div>`;
+
+      // 每天一行
+      const rows = F.days.map((d) => {
+        const low = d.minEff < avg * 0.9;
+        const peak = d.peak >= 10;
+        return `<tr><td>${esc(d.date)}${d.hours < 24 ? `<span class="sho-muted">（${d.hours}h）</span>` : ""}</td>
+          <td>${r0(d.eff)}</td><td>${d.avgEff.toFixed(1)}</td>
+          <td class="${low ? "sho-neg" : ""}">${d.minEff.toFixed(1)}（${esc(hm(d.minAt))}）</td><td>${d.maxEff.toFixed(1)}</td>
+          <td>${r0(d.rel)}</td><td class="${peak ? "sho-warn" : ""}">${d.peak >= 0.5 ? `${r0(d.peak)} 人（${esc(hm(d.peakAt))} 起）` : "-"}</td>
+          <td>${d.opens >= 0.05 ? d.opens.toFixed(1) : "0"}</td></tr>`;
+      }).join("");
+      html += `<div class="sho-scroll" style="margin-top:4px"><table>
+        <tr><th>日期</th><th>有效人·时</th><th>平均在筹备</th><th>最低（几点）</th><th>最高</th><th>放出人数</th><th>最集中的 3 小时</th><th>预计开本</th></tr>
+        ${rows}</table></div>
+        <div class="sho-muted">红色：当天在筹备的队数比 30 天平均低一成以上（低谷）；橙色：3 小时内放出 10 人以上（波峰）。都是 ${F.n} 次模拟的平均，前两三天最准。</div>`;
+      return html;
+    }
+
+    function renderSim(C) {
+      const cfg = C.cfg, model = C.model;
+      let html = `<div class="sho-sec"><div class="sho-sec-t">30 天模拟 · 实验 <span class="sho-muted">（和上面的建议分开算，对比着看）</span></div><div class="sho-card">`;
+      if (!model.logAvailable) {
+        return html + `<div class="sho-muted">没有已完成 OC 的记录，没法估人出来后多久进下一个，这一块算不了。</div></div></div>`;
+      }
+      const env = core.buildSimEnv(state.raw, model);
+      const a = core.simAdvice(env);
+      const head = a.n > 0 ? `规则：未来 ${a.W} 小时内一共要备约 ${a.n} 个（不用一次开完）` : "规则：现在不用开";
+      html += `<div class="sho-big">${head}</div>
+        ${a.n > 0 && !(state.sim && state.sim.holds && !state.sim.running && state.sim.forFetch === state.fetchedAt) ? `<div>现在具体开几个要看你多久后再看面板：点下面"跑 30 天对比和预测"，会分别给出"一会儿还会再看"和"今天不再看"各该开几个。</div>` : ""}
+        <div>未来 ${a.W} 小时能进队的人 ${a.people}（现在空着 ${a.free} + 执行完放出 ${a.release}），所有空位 ${a.slots}，差 ${a.gap > 0 ? "+" : ""}${a.gap}。
+          规则：差大于 ${a.theta} 就开 1 个，开到不大于 ${a.theta} 为止，${isFinite(a.maxOcs) ? `同时最多 ${a.maxOcs} 队` : "不设队数上限"}（现在 ${a.alive} 队${a.n > 0 ? `，开完约 ${a.alive + a.n} 队` : ""}）。</div>
+        <div class="sho-muted">开出来几人本是随机的，这里按平均 ${a.eN.toFixed(1)} 人估；开 1 个后点刷新再看要不要继续。${a.capped ? "已经到同时在场的上限。" : ""}
+          这条规则是用 30 天模拟调出来的：按它开，比一直保持固定队数多出约 5% 的有效人·时（文档第 16 节）。</div>`;
+      const sim = state.sim && (state.sim.forFetch === state.fetchedAt || state.sim.error) ? state.sim : null;
+      const trials = Math.max(20, Math.round(Number(cfg.simTrials) || 300));
+      if (!sim || (!sim.running && !sim.holds)) {
+        html += `<div style="margin-top:4px"><button data-act="simRun">跑 30 天对比和预测</button>
+          <span class="sho-muted">比较"现在开 0 ~ ${simMaxNowOf(cfg, a)} 个、之后多久不看面板"，每个选项模拟 ${trials} 次 30 天，看哪个有效人·时最多；再按规则开模拟 ${Math.max(20, Math.round(Number(cfg.simForecastTrials) || 100))} 次，画出 30 天的收益曲线和波峰波谷。点了才算，浏览器会忙一会儿。</span></div>`;
+        if (sim && sim.error) html += `<div class="sho-err">${esc(sim.error)}</div>`;
+      } else if (sim.running) {
+        html += `<div style="margin-top:4px"><span id="sho-sim-prog">计算中 ${Math.round((sim.done / sim.total) * 100)}%</span> <button data-act="simStop">停止</button></div>`;
+      } else {
+        if (sim.error) html += `<div class="sho-err">${esc(sim.error)}</div>`;
+        const cols = Array.from({ length: sim.maxNow + 1 }, (_, i) => `<th>开 ${i}</th>`).join("");
+        const rows = sim.holds.filter((h) => h.summary).map((h) => {
+          const s = h.summary;
+          // 全部打平：这段时间里开不开都没人会进，下次看面板时照规则开也不晚
+          const tie = s.rows.every((r) => Math.abs(r.diff) < 0.5);
+          const cells = s.rows.map((r) => {
+            if (tie) return `<td class="sho-muted">0</td>`;
+            const cls = r.n === s.rec ? "sho-pos" : r.diff < -2 * r.se ? "sho-neg" : "sho-muted";
+            const txt = r.n === s.best ? "最多" : `${r0(r.diff)}±${r0(r.se)}`;
+            return `<td class="${cls}">${txt}</td>`;
+          }).join("");
+          return `<tr><td class="sho-l">${esc(h.label)}</td><td class="sho-pos">${tie ? "都一样，下次看时再开" : `${s.rec} 个`}</td>${cells}</tr>`;
+        }).join("");
+        const done = sim.holds.filter((h) => h.summary);
+        const first = done[0];
+        const total = first ? first.summary.rows[first.summary.best].mean : 0;
+        const recTxt = (h) => (h.summary.rows.every((r) => Math.abs(r.diff) < 0.5) ? "开几个都一样" : `现在开 ${h.summary.rec} 个`);
+        const line = done.map((h, i) => `${i === 0 ? "一会儿还会再看" : "今天不再看"}：${recTxt(h)}`).join("；");
+        const edge = done.filter((h) => h.summary.atEdge);
+        html += `<div class="sho-big" style="margin-top:6px">${esc(line)}</div>
+          ${edge.length ? `<div class="sho-warn">"${esc(edge.map((h) => h.label).join("、"))}"那一行收益最多的正好是比较范围里最大的个数，再多开可能还更多一点；但多出的部分已经在 ${cfg.simTolPct}% 以内，建议仍按绿色的个数开。</div>` : ""}
+          <div style="margin-top:4px">30 天对比（${esc(core.fmtClock(sim.at))} 的数据，每个选项 ${sim.trials} 次，用时 ${r0(sim.elapsed || 0)} 秒）：</div>
+          <div class="sho-scroll"><table><tr><th>开完之后多久不看面板</th><th>建议现在开</th>${cols}</tr>${rows}</table></div>
+          <div class="sho-muted">格子里是和"最多"那个选项比，30 天少多少有效人·时（± 是误差）；30 天合计约 ${r0(total)} 人·时，平均每小时 ${(total / 720).toFixed(1)} 个队在筹备。
+            和最多的只差 ${cfg.simTolPct}%（约 ${r0((Number(cfg.simTolPct) || 0) / 100 * total)} 人·时）以内、或者在 2 个误差以内时，取开得少的（绿色），因为多开一本要花 4 Scope。红色是明显更少。前提是下次看面板时照上面的规则开。</div>
+          ${sim.forecast ? renderForecast(sim, model) : ""}
+          <div style="margin-top:4px"><button data-act="simRun">重新跑</button></div>`;
+      }
+      html += `<div class="sho-muted" style="margin-top:4px">模型前提：人数按现在的大锅饭人力不变；成员按插件顺序进队；你醒着时按规则立刻开、睡觉时不开；模拟里空卡没人进之前不算成本（Scope 只在"差不多取少的"时考虑）；还没人进的队 7 天过期。几十人·时以内的差别只看方向。</div>`;
+      return html + `</div></div>`;
+    }
+
+    // 未来 7 天：每天完成几个队、出来几个人、要进几个位置（只按人头，不比较人·时）
+    function renderCalendar(C) {
+      const cal = C.calendar;
+      if (!cal || !cal.length) return "";
+      const date = (t) => {
+        const d = new Date(t * 1000);
+        return `${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+      };
+      const sum = cal.reduce((s, d) => ({ teams: s.teams + d.teams, people: s.people + d.people, need: s.need + d.need }), { teams: 0, people: 0, need: 0 });
+      const cell = (net) => `<td class="${net < 0 ? "sho-neg" : net > 0 ? "sho-pos" : "sho-muted"}">${net > 0 ? "+" : ""}${net}</td>`;
+      const rows = cal.map((d) => {
+        const net = d.people - d.need;
+        const names = d.list.map((x) => `${x.name}${x.tag ? "（" + x.tag + "）" : ""} ${x.level}级 ${x.N}人`).join("；");
+        return `<tr><td>${date(d.date)}</td><td${names ? ` title="${esc(names)}"` : ""} class="${d.teams >= 4 ? "sho-warn" : ""}">${d.teams}</td><td>${d.people}</td><td>${d.need}</td>${cell(net)}</tr>`;
+      }).join("");
+      const netAll = sum.people - sum.need;
+      return `<div class="sho-sec"><div class="sho-sec-t">未来 ${cal.length} 天（按人头）</div>
+        <div class="sho-scroll"><table>
+          <tr><th>日期</th><th>完成队数</th><th>出来人数</th><th>要进位置</th><th>净差</th></tr>
+          ${rows}
+          <tr><td>合计</td><td>${sum.teams}</td><td>${sum.people}</td><td>${sum.need}</td>${cell(netAll)}</tr>
+        </table></div>
+        <div class="sho-muted">完成时间：满员的队用 ready_at；没满员的按"每个空位都在截止前填上"估（最后一个截止 + 24 小时），有人拖着不补就会后移。净差 = 出来的人 − 要进的位置，负数就是那天缺人。今天开 1 个新队，会加在第 4~6 天（看刷出几人本）。</div></div>`;
+    }
+
     function renderRecs(C) {
       const keys = C.recs.map((x) => x.profile.key);
       if (!keys.includes(state.profileKey)) state.profileKey = keys.includes("hist") ? "hist" : keys[0];
@@ -1200,11 +1855,21 @@
         if (open) {
           const text = core.buildCopy(C.model, C.stats, rec);
           const ks = [...rec.rows.keys()].filter((k) => k >= 0).sort((a, b) => a - b);
+          // 这张表是"现在就一次性开 k 个"的比较，所以每行都用"现在开"的结果（不是各自最省的时刻）；
+          // 什么时候开由上面的分批方案管
+          const rowOf = (k) => (k >= 1 && rec.rows.get(k).atNow ? rec.rows.get(k).atNow : rec.rows.get(k));
           reason = `<div class="sho-reason"><pre class="sho-copy" data-copy="${p.key}">${esc(text)}</pre>
             <button data-act="copy" data-key="${p.key}">复制</button>
-            <div class="sho-muted" style="margin-top:4px">参考：一次性开齐的比较（上面的分批方案不是从这里选的）</div>
-            <div class="sho-scroll"><table><tr><th>再开</th><th>什么时候开</th><th>空转</th><th>停转</th><th>合计（人·时）</th></tr>
-            ${ks.map((k) => { const x = rec.rows.get(k); const when = k === 0 ? "-" : x.openAt > 1e-9 ? core.fmtClock(C.model.now + x.openAt * 3600) : "现在"; return `<tr><td>${k}</td><td>${when}</td><td>${r0(x.wait)}</td><td>${r0(x.stall)}</td><td>${r0(x.total)}</td></tr>`; }).join("")}
+            <div class="sho-muted" style="margin-top:4px">参考：现在就一次性开 k 个的比较（上面的分批方案不是从这里选的，"什么时候开"看上面）。空转里有 ${r0(rec.rows.get(0).innerWait || 0)} 人·时是已经在 OC 里排队、开不开都一样的固定部分；最后一列才是这次能改变的。</div>
+            <div class="sho-muted" style="margin-top:2px">停转和空转只算往后 ${C.cfg.planHorizonH} 小时，开出来的队这段时间里没人进就不会停转，后面几行可能看不出更多代价——实际这种队之后每天还要 1 个人。</div>
+            <div class="sho-scroll"><table><tr><th>再开</th><th>空转</th><th>停转</th><th>合计（人·时）</th><th>比不开</th></tr>
+            ${ks.map((k) => {
+              const x = rowOf(k);
+              const d = x.total - rowOf(0).total;
+              const dTxt = k === 0 ? "—" : d > 0.5 ? `+${r0(d)}` : d < -0.5 ? `−${r0(-d)}` : "0";
+              const dCls = k === 0 || Math.abs(d) <= 0.5 ? "sho-muted" : d > 0 ? "sho-neg" : "sho-pos";
+              return `<tr><td>${k}</td><td>${r0(x.wait)}</td><td>${r0(x.stall)}</td><td>${r0(x.total)}</td><td class="${dCls}">${dTxt}</td></tr>`;
+            }).join("")}
             </table></div></div>`;
         }
         const sub = p.buffer == null ? "每人按自己历史" : `出来后 ${p.buffer} 小时内进`;
@@ -1243,6 +1908,8 @@
       else if (act === "settings") { state.showSettings = !state.showSettings; render(); }
       else if (act === "collapse") { state.collapsed = !state.collapsed; render(); }
       else if (act === "toggleFree") { state.showFree = !state.showFree; render(); }
+      else if (act === "simRun") { if (state.sim && !state.sim.running) state.sim = null; runSim(); }
+      else if (act === "simStop") { state.sim = null; render(); }
       else if (act === "snooze") {
         // 先按"现在不开"算一遍，看下一次要关注 OC 是什么时候，暂缓到那个时候
         const C0 = compute(true);
@@ -1294,6 +1961,11 @@
           sleepStart: Math.min(23, Math.round(num("#sho-s0", old.sleepStart))),
           sleepEnd: Math.min(23, Math.round(num("#sho-s1", old.sleepEnd))),
           checkEvery: Math.max(0.5, num("#sho-ev", old.checkEvery)),
+          simSupplyW: Math.max(1, num("#sho-sw", old.simSupplyW)),
+          simSupplyTheta: (() => { const v = parseFloat(panel.querySelector("#sho-st").value); return isFinite(v) ? v : old.simSupplyTheta; })(),
+          simMaxOcs: Math.max(0, Math.round(num("#sho-sm", old.simMaxOcs))),
+          simTrials: Math.max(20, Math.round(num("#sho-sn", old.simTrials))),
+          simTolPct: Math.min(5, num("#sho-tol", old.simTolPct)),
         });
         GM_setValue(CFG_STORE, cfg);
         state.showSettings = false;
