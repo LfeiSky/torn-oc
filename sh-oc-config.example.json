@@ -165,28 +165,35 @@
             "Kidnapper": 12.9808,
             "Negotiator": 23.9526,
             "Muscle": 20.6687
+        },
+        "Caught in the Crossfire": {
+            "Assassin #1": 20,
+            "Assassin #2": 20,
+            "Sniper #1": 20,
+            "Sniper #2": 20,
+            "Enforcer": 20
         }
     },
     "CPRRange": {
         "Ship Happens": {
             "Hustler": {
                 "greenRange": [
-                    65,
+                    70,
                     100
                 ],
                 "yellowRange": [
-                    0,
-                    0
+                    65,
+                    69
                 ]
             },
             "Assassin": {
                 "greenRange": [
-                    60,
+                    70,
                     100
                 ],
                 "yellowRange": [
-                    0,
-                    0
+                    60,
+                    69
                 ]
             },
             "Engineer": {
@@ -243,7 +250,7 @@
             },
             "Engineer": {
                 "greenRange": [
-                    65,
+                    70,
                     100
                 ],
                 "yellowRange": [
@@ -253,7 +260,7 @@
             },
             "Bomber": {
                 "greenRange": [
-                    65,
+                    70,
                     100
                 ],
                 "yellowRange": [
@@ -305,32 +312,32 @@
             },
             "Muscle #2": {
                 "greenRange": [
-                    60,
+                    65,
                     100
                 ],
                 "yellowRange": [
-                    0,
-                    0
+                    60,
+                    64
                 ]
             },
             "Thief #1": {
                 "greenRange": [
-                    60,
+                    65,
                     100
                 ],
                 "yellowRange": [
-                    65,
-                    100
+                    60,
+                    64
                 ]
             },
             "Muscle #3": {
                 "greenRange": [
-                    65,
+                    70,
                     100
                 ],
                 "yellowRange": [
-                    0,
-                    0
+                    65,
+                    69
                 ]
             },
             "Thief #2": {
@@ -377,7 +384,7 @@
             },
             "Cleaner": {
                 "greenRange": [
-                    60,
+                    65,
                     100
                 ],
                 "yellowRange": [
@@ -399,7 +406,7 @@
             },
             "Looter #1": {
                 "greenRange": [
-                    55,
+                    65,
                     100
                 ],
                 "yellowRange": [
@@ -419,7 +426,7 @@
             },
             "Muscle #1": {
                 "greenRange": [
-                    65,
+                    70,
                     100
                 ],
                 "yellowRange": [
@@ -429,24 +436,24 @@
             },
             "Muscle #2": {
                 "greenRange": [
-                    65,
+                    55,
                     100
                 ],
                 "yellowRange": [
-                    73,
-                    100
+                    0,
+                    0
                 ]
             }
         },
         "Cleared for Takeoff": {
             "Imitator": {
                 "greenRange": [
-                    65,
+                    70,
                     100
                 ],
                 "yellowRange": [
-                    0,
-                    0
+                    65,
+                    69
                 ]
             },
             "Techie": {
@@ -455,18 +462,18 @@
                     100
                 ],
                 "yellowRange": [
-                    72,
-                    100
+                    0,
+                    0
                 ]
             },
             "Pickpocket": {
                 "greenRange": [
-                    55,
+                    65,
                     100
                 ],
                 "yellowRange": [
-                    72,
-                    100
+                    55,
+                    64
                 ]
             },
             "Lookout": {
@@ -481,12 +488,12 @@
             },
             "Assassin": {
                 "greenRange": [
-                    65,
+                    70,
                     100
                 ],
                 "yellowRange": [
-                    0,
-                    0
+                    65,
+                    69
                 ]
             },
             "Interrogator": {
@@ -499,10 +506,62 @@
                     0
                 ]
             }
+        },
+        "Caught in the Crossfire": {
+            "Assassin #1": {
+                "greenRange": [
+                    65,
+                    100
+                ],
+                "yellowRange": [
+                    0,
+                    0
+                ]
+            },
+            "Assassin #2": {
+                "greenRange": [
+                    55,
+                    100
+                ],
+                "yellowRange": [
+                    0,
+                    0
+                ]
+            },
+            "Sniper #1": {
+                "greenRange": [
+                    60,
+                    100
+                ],
+                "yellowRange": [
+                    0,
+                    0
+                ]
+            },
+            "Sniper #2": {
+                "greenRange": [
+                    65,
+                    100
+                ],
+                "yellowRange": [
+                    0,
+                    0
+                ]
+            },
+            "Enforcer": {
+                "greenRange": [
+                    65,
+                    100
+                ],
+                "yellowRange": [
+                    0,
+                    0
+                ]
+            }
         }
     },
     "OC_NOT_DO": [
-        "No Reserse"
+        "No Reserve"
     ],
     "RESTRICTION_OC_LIST": [],
     "MANAGER_CARE": [],
